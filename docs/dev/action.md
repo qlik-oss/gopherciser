@@ -124,3 +124,28 @@ func (settings MyActionSettings)  IsActionValidForScheduler(string) ([]string, e
 	return nil, errors.Errorf("scheduler type<%s> not compatible with MyAction action", schedType)
 }
 ```
+
+## Custom counters
+
+An action, e.g. in an extension repo, can register named custom counters on the execution counters, available as `sessionState.Counters.Custom`. Counters are created on first use and are safe for concurrent use. At the end of the execution each custom counter is logged as an info row and added to the summary, with the counter name prefixed with `Custom_` as info type and as short summary title. The prefix keeps custom rows from clashing with built-in rows such as `TotActions`. Counters without a value, e.g. a group with no labels, are skipped. Custom counters are also available to the post execution hook template as `.Counters.Custom`.
+
+There are two kinds of custom counters:
+
+* `Counter(name)` - a single numeric counter, returns an `*atomichandlers.AtomicCounter`.
+* `Group(name)` - a set of numeric counters keyed by label, e.g. visited objects per type. Use `Inc(label)` or `Add(label, value)` to update.
+
+A name is either a counter or a group, using the same name for both panics.
+
+```golang
+func (settings MyActionSettings) Execute(sessionState *session.State, actionState *action.State, connectionSettings *connection.ConnectionSettings, label string, reset func()) {
+    // count all executions of action
+    sessionState.Counters.Custom.Counter("MyActionCount").Inc()
+
+    // count visited objects per type, e.g. "Sheets", "Objects" and "Variables"
+    sessionState.Counters.Custom.Group("VisitedObjects").Inc(objectType)
+}
+```
+
+The returned counter or group can be kept to avoid the name lookup, e.g. when updated very frequently.
+
+The above would log the info rows `Custom_MyActionCount` with message `42` and `Custom_VisitedObjects` with message `Objects: 4350, Sheets: 129, Variables: 44`. The prefix is only added in the log and summary, counters are registered and read without it. Read functions `Value(name)`, `Values(name)` and `String(name)` do not create counters, and return the zero value if the counter does not exist. See the examples in the hooks section of the config documentation for how to use them in a post execution hook.

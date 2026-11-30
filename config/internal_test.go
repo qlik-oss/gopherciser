@@ -1,7 +1,10 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -92,4 +95,50 @@ func TestConfigSummary(t *testing.T) {
 	counters.Users.Reset()
 	counters.Threads.Reset()
 	counters.Sessions.Reset()
+}
+
+func TestConfigSummaryFileCustomCounters(t *testing.T) {
+	log := logger.NewLog(logger.LogSettings{})
+	counters := &statistics.ExecutionCounters{}
+	counters.Custom.Counter("TotActions").Add(7) // same name as a built-in row
+	visited := counters.Custom.Group("VisitedObjects")
+	visited.Add("Sheets", 129)
+	visited.Add("Objects", 4350)
+	counters.Custom.Group("EmptyGroup") // no labels, should be skipped
+
+	fileName := filepath.Join(t.TempDir(), "summary.json")
+	summary(log, SummaryTypeFile, time.Now(), counters, fileName)
+
+	data, err := os.ReadFile(fileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []SummaryEntry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		t.Fatal(err)
+	}
+
+	byShortTitle := make(map[string]SummaryEntry, len(entries))
+	for _, entry := range entries {
+		if _, exists := byShortTitle[entry.ShortTitle]; exists {
+			t.Errorf("duplicate summary short title<%s>", entry.ShortTitle)
+		}
+		byShortTitle[entry.ShortTitle] = entry
+	}
+
+	expected := map[string]SummaryEntry{
+		"Custom_TotActions":     {LongTitle: "TotActions", ShortTitle: "Custom_TotActions", Value: "7"},
+		"Custom_VisitedObjects": {LongTitle: "VisitedObjects", ShortTitle: "Custom_VisitedObjects", Value: "Objects: 4350, Sheets: 129"},
+	}
+	for shortTitle, expectedEntry := range expected {
+		if entry := byShortTitle[shortTitle]; entry != expectedEntry {
+			t.Errorf("summary entry<%s> was<%+v> expected<%+v>", shortTitle, entry, expectedEntry)
+		}
+	}
+	if entry, exists := byShortTitle["Custom_EmptyGroup"]; exists {
+		t.Errorf("expected empty group to be skipped, got<%+v>", entry)
+	}
+	if entry := byShortTitle["TotActions"]; entry.Value != "0" {
+		t.Errorf("built-in TotActions was<%s> expected<0>", entry.Value)
+	}
 }

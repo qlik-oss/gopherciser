@@ -810,6 +810,18 @@ func summary(log *logger.Log, summary SummaryType, startTime time.Time, counters
 	entry.LogInfo("TotRequests", requests)
 	entry.LogInfo("TestDuration", strconv.FormatInt(testDuration.Nanoseconds(), 10))
 
+	// Custom counters registered by actions or extensions, prefixed to not collide with built-in rows. Counters
+	// without a value, e.g. a group without labels, are skipped.
+	type customCounter struct{ name, value string }
+	customNames := counters.Custom.Names()
+	customCounters := make([]customCounter, 0, len(customNames))
+	for _, name := range customNames {
+		if value := counters.Custom.String(name); value != "" {
+			customCounters = append(customCounters, customCounter{name, value})
+			entry.LogInfo(statistics.CustomCounterPrefix+name, value)
+		}
+	}
+
 	buf := helpers.NewBuffer()
 	defer func() {
 		if buf.Error != nil {
@@ -859,6 +871,10 @@ func summary(log *logger.Log, summary SummaryType, startTime time.Time, counters
 	default:
 		// default to simple summary
 		summary = SummaryTypeSimple
+	}
+
+	for _, custom := range customCounters {
+		summaryData = append(summaryData, SummaryEntry{custom.name, statistics.CustomCounterPrefix + custom.name, custom.value, ansiBoldBlue})
 	}
 
 	if summary == SummaryTypeFile {

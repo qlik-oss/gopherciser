@@ -30,6 +30,30 @@ And a message on test finished such as:
 Test finished with 4 errors and 12 warnings. Total Sessions: 20.
 ```
 
+#### Report custom counters in a post execution hook
+
+Actions in extensions can register custom counters, see `.Counters.Custom` in [Adding a new action](https://github.com/qlik-oss/gopherciser/blob/master/docs/dev/action.md#custom-counters). Custom counters can be read in the template with:
+
+* `{{ .Counters.Custom.Value "name" }}` - value of a counter, `0` if it does not exist.
+* `{{ .Counters.Custom.String "name" }}` - value of a counter or group as text, a group is formatted as `label1: value1, label2: value2`.
+* `{{ .Counters.Custom.Values "name" }}` - values of a group as a map of label to value, which can be used with `range`.
+
+```json
+"hooks": {
+    "postexecute": {
+        "url": "https://hooks.slack.com/services/XXXXXXXXX/YYYYYYYYYYY/ZZZZZZZZZZZZZZZZZZZZZZZZ",
+        "method": "POST",
+        "payload": "{ \"text\": \"Test finished. Visited:{{ range $type, $count := .Counters.Custom.Values \"VisitedObjects\" }} {{ $type }}={{ $count }}{{ end }}\"}"
+    }
+}
+```
+
+With a group `VisitedObjects` this will send a message such as:
+
+```text
+Test finished. Visited: Objects=4350 Sheets=129 Variables=44
+```
+
 #### Ask an endpoint before execution if test is ok to run
 
 ```json
