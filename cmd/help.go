@@ -1,0 +1,53 @@
+package cmd
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/qlik-oss/gopherciser/generatedocs/generated"
+	"github.com/qlik-oss/gopherciser/generatedocs/pkg/common"
+	"github.com/spf13/cobra"
+)
+
+var helpKinds = []struct {
+	title string
+	docs  map[string]common.DocEntry
+}{
+	{"Actions", generated.Actions},
+	{"Config sections", generated.Config},
+	{"Schedulers", generated.Schedulers},
+}
+
+func init() {
+	var b strings.Builder
+	b.WriteString("Print markdown help for an action, a config section or a scheduler type.\n")
+	for _, k := range helpKinds {
+		fmt.Fprintf(&b, "\n%s:\n  %s\n", k.title, strings.Join(common.Keys(k.docs), ", "))
+	}
+	helpCmd.Long = strings.TrimRight(b.String(), "\n")
+	RootCmd.AddCommand(helpCmd)
+}
+
+var helpCmd = &cobra.Command{
+	Use:   "help [name]",
+	Short: "print help for an action, config section or scheduler",
+	Example: `  gopherciser help
+  gopherciser help openapp
+  gopherciser help settings
+  gopherciser help simple`,
+	Args: cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return cmd.Help()
+		}
+		for _, k := range helpKinds {
+			if text, ok := generated.Help(k.docs, args[0], ""); ok {
+				fmt.Println(text)
+				return nil
+			}
+		}
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		return fmt.Errorf("no help available for %s", args[0])
+	},
+}

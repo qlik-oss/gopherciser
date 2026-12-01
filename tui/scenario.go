@@ -10,7 +10,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/goccy/go-json"
 	"github.com/qlik-oss/gopherciser/generatedocs/generated"
-	"github.com/qlik-oss/gopherciser/generatedocs/pkg/common"
 	"github.com/qlik-oss/gopherciser/scenario"
 )
 
@@ -377,33 +376,12 @@ func (v *scenarioView) showHelp() {
 		}
 		name = v.cur[i].Type
 	}
-	doc, ok := docs[name]
-	if !ok {
-		doc, ok = docs[strings.ToLower(name)]
-	}
+	text, ok := generated.Help(docs, name, schedType)
 	if !ok {
 		v.app.showText("Help: "+name, "No help available for "+name)
 		return
 	}
-	entries := []common.DocEntry{doc}
-	if schedType != "" {
-		sched, ok := generated.Schedulers[schedType]
-		if !ok {
-			sched, ok = generated.Schedulers[strings.ToLower(schedType)]
-		}
-		if ok {
-			entries = append(entries, sched)
-		}
-	}
-	parts := make([]string, 0, 3*len(entries))
-	for _, e := range entries {
-		for _, part := range []string{e.Description, e.Params, e.Examples} {
-			if part != "" {
-				parts = append(parts, part)
-			}
-		}
-	}
-	v.app.showMarkdown("Help: "+name, strings.Join(parts, "\n\n"))
+	v.app.showMarkdown("Help: "+name, text)
 }
 
 // editSelected edits the selected section or action, as JSON when asJSON.
