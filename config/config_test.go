@@ -513,6 +513,32 @@ func TestCustomLogger(t *testing.T) {
 		runCustomLogTest(t, cfg, expected, logger.InfoLevel, nil)
 	})
 
+	t.Run("customCounters", func(t *testing.T) {
+		expected := append(expectedInfoLevel, []writerEntry{
+			{logger.InfoLevel, "", "4", "TotActions", ""},
+			{logger.InfoLevel, "", "7", "Custom_MyCustomCounter", ""},
+			{logger.InfoLevel, "", "Objects: 2, Sheets: 1", "Custom_VisitedObjects", ""},
+		}...)
+		cfg, err := setupConfig(JSONConfigFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		script, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal("failed marshaling config:", err)
+		}
+		expected = append(expected, writerEntry{logger.InfoLevel, "", string(script), "Script", ""})
+
+		cfg.Counters.Custom.Counter("MyCustomCounter").Add(7)
+		visited := cfg.Counters.Custom.Group("VisitedObjects")
+		visited.Inc("Sheets")
+		visited.Add("Objects", 2)
+		cfg.Counters.Custom.Group("EmptyGroup") // no labels, not logged
+
+		runCustomLogTest(t, cfg, expected, logger.InfoLevel, nil)
+	})
+
 	t.Run("debugLevel", func(t *testing.T) {
 		expected := append(expectedInfoLevel, []writerEntry{
 			{logger.InfoLevel, "", "4", "TotActions", ""},

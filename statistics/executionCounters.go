@@ -38,6 +38,9 @@ type (
 
 		// Errors - Total errors
 		Errors Errors
+
+		// Custom - Named counters registered by actions or extensions, logged and added to summary at end of execution
+		Custom CustomCounters
 	}
 )
 

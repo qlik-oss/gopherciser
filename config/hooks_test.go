@@ -92,3 +92,40 @@ func TestHookData(t *testing.T) {
 		t.Errorf("payload was<%s> expected<%s>", payload, expectedPayload)
 	}
 }
+
+func TestHookDataCustomCounters(t *testing.T) {
+	cfg, err := NewEmptyConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl, err := synced.New(`{ "text": "Users: {{ .Counters.Custom.Value "TotUsersCustom" }}. Visited: {{ .Counters.Custom.String "VisitedObjects" }}.` +
+		`{{ range $type, $count := .Counters.Custom.Values "VisitedObjects" }} {{ $type }}={{ $count }}{{ end }}` +
+		` Missing:<{{ .Counters.Custom.String "Missing" }}>"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Hooks.Post = &Hook{
+		HookCore: HookCore{
+			Content: *tmpl,
+		},
+	}
+
+	cfg.Counters.Custom.Counter("TotUsersCustom").Add(21)
+	visited := cfg.Counters.Custom.Group("VisitedObjects")
+	visited.Add("Sheets", 129)
+	visited.Add("Objects", 4350)
+	visited.Add("Variables", 44)
+
+	cfg.PopulateHookData()
+	payload, err := cfg.Hooks.Post.Content.ExecuteString(cfg.Hooks.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedPayload := `{ "text": "Users: 21. Visited: Objects: 4350, Sheets: 129, Variables: 44. Objects=4350 Sheets=129 Variables=44 Missing:<>"}`
+	if payload != expectedPayload {
+		t.Errorf("payload was<%s> expected<%s>", payload, expectedPayload)
+	}
+	if names := cfg.Counters.Custom.Names(); len(names) != 2 {
+		t.Errorf("template should not create counters, got names %v", names)
+	}
+}
