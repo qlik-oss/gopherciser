@@ -357,13 +357,13 @@ func (v *scenarioView) update(msg tea.Msg) {
 func (v *scenarioView) showHelp() {
 	var name string
 	var schedType string
-	docs := generated.Actions
+	docs := generated.Docs().Actions
 	if v.inSections {
 		_, sec, ok := v.selectedSection()
 		if !ok {
 			return
 		}
-		name, docs = sec.name, generated.Config
+		name, docs = sec.name, generated.Docs().Config
 		if name == "scheduler" {
 			var s struct{ Type string }
 			_ = json.Unmarshal(sec.raw, &s)
