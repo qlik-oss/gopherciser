@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/goccy/go-json"
 	"github.com/qlik-oss/gopherciser/generatedocs/generated"
+	"github.com/qlik-oss/gopherciser/generatedocs/pkg/common"
 	"github.com/qlik-oss/gopherciser/scenario"
 )
 
@@ -356,6 +357,7 @@ func (v *scenarioView) update(msg tea.Msg) {
 
 func (v *scenarioView) showHelp() {
 	var name string
+	var schedType string
 	docs := generated.Actions
 	if v.inSections {
 		_, sec, ok := v.selectedSection()
@@ -363,6 +365,11 @@ func (v *scenarioView) showHelp() {
 			return
 		}
 		name, docs = sec.name, generated.Config
+		if name == "scheduler" {
+			var s struct{ Type string }
+			_ = json.Unmarshal(sec.raw, &s)
+			schedType = s.Type
+		}
 	} else {
 		i, ok := v.index()
 		if !ok {
@@ -378,10 +385,22 @@ func (v *scenarioView) showHelp() {
 		v.app.showText("Help: "+name, "No help available for "+name)
 		return
 	}
-	parts := make([]string, 0, 3)
-	for _, part := range []string{doc.Description, doc.Params, doc.Examples} {
-		if part != "" {
-			parts = append(parts, part)
+	entries := []common.DocEntry{doc}
+	if schedType != "" {
+		sched, ok := generated.Schedulers[schedType]
+		if !ok {
+			sched, ok = generated.Schedulers[strings.ToLower(schedType)]
+		}
+		if ok {
+			entries = append(entries, sched)
+		}
+	}
+	parts := make([]string, 0, 3*len(entries))
+	for _, e := range entries {
+		for _, part := range []string{e.Description, e.Params, e.Examples} {
+			if part != "" {
+				parts = append(parts, part)
+			}
 		}
 	}
 	v.app.showMarkdown("Help: "+name, strings.Join(parts, "\n\n"))
