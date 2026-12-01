@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"charm.land/glamour/v2"
 	"github.com/qlik-oss/gopherciser/generatedocs/generated"
 	"github.com/qlik-oss/gopherciser/generatedocs/pkg/common"
 	"github.com/spf13/cobra"
@@ -18,6 +19,8 @@ var helpKinds = []struct {
 	{"Schedulers", generated.Schedulers},
 }
 
+var helpMarkdown bool
+
 func init() {
 	var b strings.Builder
 	b.WriteString("Print markdown help for an action, a config section or a scheduler type.\n")
@@ -25,6 +28,7 @@ func init() {
 		fmt.Fprintf(&b, "\n%s:\n  %s\n", k.title, strings.Join(common.Keys(k.docs), ", "))
 	}
 	helpCmd.Long = strings.TrimRight(b.String(), "\n")
+	helpCmd.Flags().BoolVar(&helpMarkdown, "markdown", false, "print unrendered markdown.")
 	RootCmd.AddCommand(helpCmd)
 }
 
@@ -33,6 +37,7 @@ var helpCmd = &cobra.Command{
 	Short: "print help for an action, config section or scheduler",
 	Example: `  gopherciser help
   gopherciser help openapp
+  gopherciser help --markdown openapp
   gopherciser help settings
   gopherciser help simple`,
 	Args: cobra.MaximumNArgs(1),
@@ -42,6 +47,13 @@ var helpCmd = &cobra.Command{
 		}
 		for _, k := range helpKinds {
 			if text, ok := generated.Help(k.docs, args[0], ""); ok {
+				if !helpMarkdown {
+					if r, err := glamour.NewTermRenderer(glamour.WithStandardStyle("dark"), glamour.WithWordWrap(80)); err == nil {
+						if out, err := r.Render(text); err == nil {
+							text = out
+						}
+					}
+				}
 				fmt.Println(text)
 				return nil
 			}
