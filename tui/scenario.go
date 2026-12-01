@@ -334,7 +334,9 @@ func (v *scenarioView) update(msg tea.Msg) {
 			v.addAction()
 		}
 	case "d":
-		v.toggleDisabled()
+		if !v.inSections {
+			v.toggleDisabled()
+		}
 	case "y":
 		v.duplicateAction()
 	case "J":
