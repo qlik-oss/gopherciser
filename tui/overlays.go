@@ -6,6 +6,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/glamour/v2"
 	"charm.land/lipgloss/v2"
 )
 
@@ -50,6 +51,9 @@ type (
 		app   *App
 		title string
 		vp    viewport.Model
+
+		markdown  string
+		renderedW int
 	}
 )
 
@@ -238,6 +242,22 @@ func (a *App) showStyledText(title, text string) {
 	a.openOverlay(&textDialog{app: a, title: title, vp: vp})
 }
 
+// showMarkdown shows a scrollable page of markdown, rendered for the current width.
+func (a *App) showMarkdown(title, markdown string) {
+	a.openOverlay(&textDialog{app: a, title: title, vp: viewport.New(), markdown: markdown})
+}
+
+func (t *textDialog) render(width int) {
+	t.renderedW = width
+	text := t.markdown
+	if r, err := glamour.NewTermRenderer(glamour.WithStandardStyle("dark"), glamour.WithWordWrap(width)); err == nil {
+		if out, err := r.Render(t.markdown); err == nil {
+			text = out
+		}
+	}
+	t.vp.SetContent(text)
+}
+
 func (t *textDialog) floating() bool { return false }
 
 func (t *textDialog) update(msg tea.Msg) {
@@ -264,6 +284,9 @@ func (t *textDialog) update(msg tea.Msg) {
 func (t *textDialog) view(w, h int) string {
 	t.vp.SetWidth(w - 2)
 	t.vp.SetHeight(h - 2)
+	if t.markdown != "" && t.renderedW != w-2 {
+		t.render(w - 2)
+	}
 	return box(" "+t.title+" (esc to close) ", t.vp.View(), w, h, colorValue)
 }
 

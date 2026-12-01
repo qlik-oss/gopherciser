@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/goccy/go-json"
+	"github.com/qlik-oss/gopherciser/generatedocs/generated"
 	"github.com/qlik-oss/gopherciser/scenario"
 )
 
@@ -148,20 +149,21 @@ func (v *scenarioView) setTab(inSections bool) {
 		{"ctrl-d", "delete"},
 		{"tab", "settings/scenario"},
 	}
-	if !inSections {
-		hints = append(hints,
-			[2]string{"d", "enable/disable"},
-			[2]string{"y", "duplicate action"},
-			[2]string{"J/K", "move down/up"})
-	}
-	v.app.setHints(append(hints,
+	hints = append(hints,
 		[2]string{"u", "undo"},
 		[2]string{"ctrl-s", "save"},
 		[2]string{"x", "execute"},
 		[2]string{"v", "validate"},
 		[2]string{"c", "edit raw script"},
-		[2]string{"esc", "back"},
-		[2]string{"?", "help"}))
+		[2]string{"esc", "back"})
+	if !inSections {
+		hints = append(hints,
+			[2]string{"d", "enable/disable"},
+			[2]string{"y", "duplicate action"},
+			[2]string{"J/K", "move down/up"},
+			[2]string{"h", "action help"})
+	}
+	v.app.setHints(append(hints, [2]string{"?", "help"}))
 }
 
 // snapshot records the current state so the next change can be undone.
@@ -348,7 +350,23 @@ func (v *scenarioView) update(msg tea.Msg) {
 		v.validate()
 	case "c":
 		v.editRaw()
+	case "h":
+		v.showActionHelp()
 	}
+}
+
+func (v *scenarioView) showActionHelp() {
+	i, ok := v.index()
+	if !ok || v.inSections {
+		return
+	}
+	name := v.cur[i].Type
+	doc, ok := generated.Actions[strings.ToLower(name)]
+	if !ok {
+		v.app.showText("Help: "+name, "No help available for "+name)
+		return
+	}
+	v.app.showMarkdown("Help: "+name, doc.Description+"\n\n"+doc.Examples)
 }
 
 // editSelected edits the selected section or action, as JSON when asJSON.
