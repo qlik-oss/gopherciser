@@ -160,10 +160,9 @@ func (v *scenarioView) setTab(inSections bool) {
 		hints = append(hints,
 			[2]string{"d", "enable/disable"},
 			[2]string{"y", "duplicate action"},
-			[2]string{"J/K", "move down/up"},
-			[2]string{"h", "action help"})
+			[2]string{"J/K", "move down/up"})
 	}
-	v.app.setHints(append(hints, [2]string{"?", "help"}))
+	v.app.setHints(append(hints, [2]string{"h", "docs"}, [2]string{"?", "help"}))
 }
 
 // snapshot records the current state so the next change can be undone.
@@ -351,17 +350,30 @@ func (v *scenarioView) update(msg tea.Msg) {
 	case "c":
 		v.editRaw()
 	case "h":
-		v.showActionHelp()
+		v.showHelp()
 	}
 }
 
-func (v *scenarioView) showActionHelp() {
-	i, ok := v.index()
-	if !ok || v.inSections {
-		return
+func (v *scenarioView) showHelp() {
+	var name string
+	docs := generated.Actions
+	if v.inSections {
+		_, sec, ok := v.selectedSection()
+		if !ok {
+			return
+		}
+		name, docs = sec.name, generated.Config
+	} else {
+		i, ok := v.index()
+		if !ok {
+			return
+		}
+		name = v.cur[i].Type
 	}
-	name := v.cur[i].Type
-	doc, ok := generated.Actions[strings.ToLower(name)]
+	doc, ok := docs[name]
+	if !ok {
+		doc, ok = docs[strings.ToLower(name)]
+	}
 	if !ok {
 		v.app.showText("Help: "+name, "No help available for "+name)
 		return
