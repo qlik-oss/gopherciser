@@ -12,6 +12,7 @@ import (
 
 	"github.com/goccy/go-json"
 	"github.com/qlik-oss/gopherciser/generatedocs/pkg/common"
+	"github.com/qlik-oss/gopherciser/generatedocs/pkg/genmd"
 )
 
 var UseFolderStructure = false
@@ -78,6 +79,9 @@ func New() DocCompiler {
 
 func (data *docData) Compile() ([]byte, error) {
 	data.sort()
+	if err := data.addParams(); err != nil {
+		common.Exit(err, ExitCodeFailedConfigFields)
+	}
 	docs := generateDocs(data)
 	formattedDocs, err := format.Source(docs)
 	if err != nil {
@@ -85,6 +89,30 @@ func (data *docData) Compile() ([]byte, error) {
 		os.Exit(ExitCodeFailedSyntaxError)
 	}
 	return formattedDocs, checkAll(data)
+}
+
+// addParams fills in the parameters markdown of actions, schedulers and config fields
+func (data *docData) addParams() error {
+	configFields, err := common.Fields()
+	if err != nil {
+		return err
+	}
+	for _, p := range []struct {
+		docs   map[string]common.DocEntry
+		params map[string]interface{}
+	}{
+		{data.ActionMap, common.Actions()},
+		{data.SchedulerMap, common.Schedulers()},
+		{data.ConfigMap, configFields},
+	} {
+		for name, obj := range p.params {
+			if entry, ok := p.docs[name]; ok {
+				entry.Params = prepareString.Replace(genmd.MarkdownParams(obj, data.ParamMap))
+				p.docs[name] = entry
+			}
+		}
+	}
+	return nil
 }
 
 func (data *docData) CompileToFile(fileName string) error {
@@ -154,6 +182,7 @@ func (data *docData) sort() {
 func prepareDocEntry(docEntry common.DocEntry) common.DocEntry {
 	return common.DocEntry{
 		Description: prepareString.Replace(docEntry.Description),
+		Params:      prepareString.Replace(docEntry.Params),
 		Examples:    prepareString.Replace(docEntry.Examples),
 	}
 

@@ -378,7 +378,13 @@ func (v *scenarioView) showHelp() {
 		v.app.showText("Help: "+name, "No help available for "+name)
 		return
 	}
-	v.app.showMarkdown("Help: "+name, doc.Description+"\n\n"+doc.Examples)
+	parts := make([]string, 0, 3)
+	for _, part := range []string{doc.Description, doc.Params, doc.Examples} {
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	v.app.showMarkdown("Help: "+name, strings.Join(parts, "\n\n"))
 }
 
 // editSelected edits the selected section or action, as JSON when asJSON.

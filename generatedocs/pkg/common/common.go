@@ -18,6 +18,8 @@ type (
 	DocEntry struct {
 		// Description Information preceding parameters
 		Description string
+		// Params Parameters documentation, generated from the config structs
+		Params string
 		// Examples Information subsequent to parameters
 		Examples string
 	}
