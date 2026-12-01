@@ -2,9 +2,11 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"charm.land/glamour/v2"
+	"github.com/charmbracelet/x/term"
 	"github.com/qlik-oss/gopherciser/generatedocs/generated"
 	"github.com/qlik-oss/gopherciser/generatedocs/pkg/common"
 	"github.com/spf13/cobra"
@@ -47,7 +49,7 @@ var helpCmd = &cobra.Command{
 		}
 		for _, k := range helpKinds {
 			if text, ok := generated.Help(k.docs, args[0], ""); ok {
-				if !helpMarkdown {
+				if !helpMarkdown && term.IsTerminal(os.Stdout.Fd()) {
 					if r, err := glamour.NewTermRenderer(glamour.WithStandardStyle("dark"), glamour.WithWordWrap(80)); err == nil {
 						if out, err := r.Render(text); err == nil {
 							text = out
