@@ -34,6 +34,7 @@ var helpSections = []struct {
 		{"ctrl-d", "delete selected section or action"},
 		{"d", "enable/disable action"},
 		{"y", "duplicate action"},
+		{"h", "show documentation of selected action or section"},
 		{"J, K", "move action down/up"},
 		{"u", "undo last change"},
 		{"c", "edit raw script JSON"},

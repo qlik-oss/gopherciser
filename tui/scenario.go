@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/goccy/go-json"
+	"github.com/qlik-oss/gopherciser/generatedocs/generated"
 	"github.com/qlik-oss/gopherciser/scenario"
 )
 
@@ -148,20 +149,20 @@ func (v *scenarioView) setTab(inSections bool) {
 		{"ctrl-d", "delete"},
 		{"tab", "settings/scenario"},
 	}
+	hints = append(hints,
+		[2]string{"u", "undo"},
+		[2]string{"ctrl-s", "save"},
+		[2]string{"x", "execute"},
+		[2]string{"v", "validate"},
+		[2]string{"c", "edit raw script"},
+		[2]string{"esc", "back"})
 	if !inSections {
 		hints = append(hints,
 			[2]string{"d", "enable/disable"},
 			[2]string{"y", "duplicate action"},
 			[2]string{"J/K", "move down/up"})
 	}
-	v.app.setHints(append(hints,
-		[2]string{"u", "undo"},
-		[2]string{"ctrl-s", "save"},
-		[2]string{"x", "execute"},
-		[2]string{"v", "validate"},
-		[2]string{"c", "edit raw script"},
-		[2]string{"esc", "back"},
-		[2]string{"?", "help"}))
+	v.app.setHints(append(hints, [2]string{"h", "docs"}, [2]string{"?", "help"}))
 }
 
 // snapshot records the current state so the next change can be undone.
@@ -333,7 +334,9 @@ func (v *scenarioView) update(msg tea.Msg) {
 			v.addAction()
 		}
 	case "d":
-		v.toggleDisabled()
+		if !v.inSections {
+			v.toggleDisabled()
+		}
 	case "y":
 		v.duplicateAction()
 	case "J":
@@ -348,7 +351,39 @@ func (v *scenarioView) update(msg tea.Msg) {
 		v.validate()
 	case "c":
 		v.editRaw()
+	case "h":
+		v.showHelp()
 	}
+}
+
+func (v *scenarioView) showHelp() {
+	var name string
+	var schedType string
+	docs := generated.Docs().Actions
+	if v.inSections {
+		_, sec, ok := v.selectedSection()
+		if !ok {
+			return
+		}
+		name, docs = sec.name, generated.Docs().Config
+		if name == "scheduler" {
+			var s struct{ Type string }
+			_ = json.Unmarshal(sec.raw, &s)
+			schedType = s.Type
+		}
+	} else {
+		i, ok := v.index()
+		if !ok {
+			return
+		}
+		name = v.cur[i].Type
+	}
+	text, ok := generated.Help(docs, name, schedType)
+	if !ok {
+		v.app.showText("Help: "+name, "No help available for "+name)
+		return
+	}
+	v.app.showMarkdown("Help: "+name, text)
 }
 
 // editSelected edits the selected section or action, as JSON when asJSON.

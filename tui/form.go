@@ -440,7 +440,7 @@ func (f *formField) docs() []string {
 	}
 	lines := generated.Params[f.docKey]
 	if len(lines) < 1 {
-		if entry, ok := generated.Config[f.docKey]; ok {
+		if entry, ok := generated.Docs().Config[f.docKey]; ok {
 			lines = []string{entry.Description}
 		}
 	}

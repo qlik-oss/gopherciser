@@ -37,6 +37,7 @@ var (
     Actions = map[string]common.DocEntry{ {{range $action := $data.Actions}}{{with $actionEntry := index $data.ActionMap $action}}
         "{{$action}}": {
             Description: "{{$actionEntry.Description}}",
+            Params: "{{$actionEntry.Params}}",
             Examples: "{{$actionEntry.Examples}}",
         },{{end}}{{end}}
     }
@@ -44,6 +45,7 @@ var (
     Schedulers = map[string]common.DocEntry{ {{range $scheduler := $data.Schedulers}}{{with $schedulerEntry := index $data.SchedulerMap $scheduler}}
         "{{$scheduler}}": {
             Description: "{{$schedulerEntry.Description}}",
+            Params: "{{$schedulerEntry.Params}}",
             Examples: "{{$schedulerEntry.Examples}}",
         },{{end}}{{end}}
     }
@@ -55,6 +57,7 @@ var (
     Config = map[string]common.DocEntry{ {{range $field := $data.ConfigFields}}{{with $configEntry := index $data.ConfigMap $field}}
         "{{$field}}" : {
             Description: "{{$configEntry.Description}}",
+            Params: "{{$configEntry.Params}}",
             Examples: "{{$configEntry.Examples}}",
         },{{end}}{{end}}
     }
@@ -66,6 +69,7 @@ var (
                 Actions: []string{ "{{join $group.Actions "\",\""}}" },
                 DocEntry: common.DocEntry{
                     Description: "{{$group.Description}}",
+            Params: "{{$group.Params}}",
                     Examples: "{{$group.Examples}}",
                 },
             },{{end}}
@@ -74,6 +78,7 @@ var (
     Extra = map[string]common.DocEntry{ {{range $extra := $data.Extra}}{{with $extraEntry := index $data.ExtraMap $extra}}
         "{{$extra}}": {
             Description: "{{$extraEntry.Description}}",
+            Params: "{{$extraEntry.Params}}",
             Examples: "{{$extraEntry.Examples}}",
         },{{end}}{{end}}
     }
