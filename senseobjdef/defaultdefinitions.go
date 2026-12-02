@@ -828,19 +828,15 @@ var (
 
 	// DefaultSlider object definitions for sn-slider
 	DefaultSnSlider = ObjectDef{
-		DataDef: DataDef{
-			Type: DataDefNoData,
-		},
-		Data: []Data{
+		DataDef{DataDefListObject, "/qListObject"},
+		[]Data{
 			{DataCore{
 				Requests: []GetDataRequests{
-					{
-						Type: DataTypeLayout,
-					},
+					{DataTypeListObject, "/qListObjectDef", DefaultDataHeight},
 				},
 			}},
 		},
-		Select: nil,
+		&Select{SelectTypeListObjectValues, "/qListObjectDef"},
 	}
 
 	DefaultObjectDefs = ObjectDefs{
