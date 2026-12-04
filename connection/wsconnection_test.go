@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/qlik-oss/gopherciser/session"
 	"github.com/qlik-oss/gopherciser/users"
 )
 
@@ -267,5 +268,67 @@ func TestConnectionStrings(t *testing.T) {
 	expectedUrl = "wss://externalhost2:5678/app/appGUID"
 	if engineUrl.String() != expectedUrl {
 		t.Errorf("external host engineUrl<%s> != expected<%s>", engineUrl, expectedUrl)
+	}
+}
+
+func TestConnectionIdentity(t *testing.T) {
+	state := &session.State{User: &users.User{UserName: "usr03"}}
+
+	var connectionSettings ConnectionSettings
+	if err := json.Unmarshal([]byte(`{"server" : "myhost","mode" : "ws", "security": true, "identity": "{{.UserName}}-a/b"}`), &connectionSettings); err != nil {
+		t.Fatal("failed to unmarshal connectionsettings: ", err)
+	}
+	identity, err := connectionSettings.identityResolver(state)()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity != "usr03-a/b" {
+		t.Errorf("expected identity<usr03-a/b> got<%s>", identity)
+	}
+
+	for _, test := range []struct{ externalHost, expected string }{
+		{"", "wss://myhost:443/app/appGUID/identity/usr03-a%2Fb"},
+		{"externalhost1:4321", "wss://externalhost1:4321/app/appGUID/identity/usr03-a%2Fb"},
+	} {
+		engineUrl, err := connectionSettings.EngineUrlWithIdentity("appGUID", test.externalHost, identity)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if engineUrl.String() != test.expected {
+			t.Errorf("expected engine url<%s> got<%s>", test.expected, engineUrl.String())
+		}
+	}
+
+	// uuid identity is stable per resolver (reconnect) and unique between resolvers (opened apps)
+	var uuidSettings ConnectionSettings
+	if err := json.Unmarshal([]byte(`{"server" : "myhost","mode" : "ws", "identity": "{{uuid}}"}`), &uuidSettings); err != nil {
+		t.Fatal("failed to unmarshal connectionsettings: ", err)
+	}
+	resolve := uuidSettings.identityResolver(state)
+	first, _ := resolve()
+	second, _ := resolve()
+	other, _ := uuidSettings.identityResolver(state)()
+	if first == "" || first != second {
+		t.Errorf("expected stable identity, got<%s> and <%s>", first, second)
+	}
+	if first == other {
+		t.Errorf("expected different identities between resolvers, got<%s> twice", first)
+	}
+
+	// no identity keeps the URL unchanged
+	var noIdentity ConnectionSettings
+	if err := json.Unmarshal([]byte(`{"server" : "myhost","mode" : "ws"}`), &noIdentity); err != nil {
+		t.Fatal("failed to unmarshal connectionsettings: ", err)
+	}
+	identity, err = noIdentity.identityResolver(state)()
+	if err != nil || identity != "" {
+		t.Errorf("expected empty identity, got<%s> err<%v>", identity, err)
+	}
+	engineUrl, err := noIdentity.EngineUrlWithIdentity("appGUID", "", identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if engineUrl.String() != "ws://myhost:80/app/appGUID" {
+		t.Errorf("unexpected engine url<%s>", engineUrl.String())
 	}
 }

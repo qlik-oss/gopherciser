@@ -15,6 +15,7 @@ import (
 	"github.com/qlik-oss/gopherciser/enummap"
 	"github.com/qlik-oss/gopherciser/helpers"
 	"github.com/qlik-oss/gopherciser/session"
+	"github.com/qlik-oss/gopherciser/synced"
 	"github.com/qlik-oss/gopherciser/users"
 )
 
@@ -47,6 +48,8 @@ type (
 		Headers map[string]string `json:"headers" doc-key:"config.connectionSettings.headers"`
 		// MaxFrameSize (Default 0 - No limit). Max size in bytes to be read on sense websocket. Limit exceeded yields an error.
 		MaxFrameSize int64 `json:"maxframesize" doc-key:"config.connectionSettings.maxframesize"`
+		// Identity engine session identity added to the connect URL as /identity/<identity>, evaluated once per opened app
+		Identity *synced.Template `json:"identity,omitempty" doc-key:"config.connectionSettings.identity"`
 	}
 
 	ConnectionSettings struct {
@@ -279,6 +282,11 @@ func (connectionSettings *ConnectionSettings) GetURL(appGUID, externalhost strin
 
 // EngineUrl get websocket URL
 func (connectionSettings *ConnectionSettings) EngineUrl(appGUID, externalhost string) (*url.URL, error) {
+	return connectionSettings.EngineUrlWithIdentity(appGUID, externalhost, "")
+}
+
+// EngineUrlWithIdentity get websocket URL, appending /identity/<identity> when identity is not empty
+func (connectionSettings *ConnectionSettings) EngineUrlWithIdentity(appGUID, externalhost, identity string) (*url.URL, error) {
 	var err error
 	connectionSettings.syncEngineUrl.Do(func() {
 		// Set default app extension if nothing set
@@ -333,7 +341,7 @@ func (connectionSettings *ConnectionSettings) EngineUrl(appGUID, externalhost st
 			return nil, err
 		}
 		engineUrl = engineUrl.JoinPath(connectionSettings.VirtualProxy, *connectionSettings.AppExt, appGUID)
-		return engineUrl, nil
+		return addIdentity(engineUrl, identity), nil
 	}
 
 	// clone url
@@ -343,6 +351,7 @@ func (connectionSettings *ConnectionSettings) EngineUrl(appGUID, externalhost st
 	}
 
 	engineUrl = engineUrl.JoinPath(connectionSettings.VirtualProxy, *connectionSettings.AppExt, appGUID)
+	engineUrl = addIdentity(engineUrl, identity)
 
 	if connectionSettings.csrfToken != "" {
 		query := engineUrl.Query()
@@ -351,6 +360,36 @@ func (connectionSettings *ConnectionSettings) EngineUrl(appGUID, externalhost st
 	}
 
 	return engineUrl, err
+}
+
+func addIdentity(engineUrl *url.URL, identity string) *url.URL {
+	if identity == "" {
+		return engineUrl
+	}
+	// JoinPath expects escaped elements, escaping also prevents "/" in identity from adding path segments
+	return engineUrl.JoinPath("identity", url.PathEscape(identity))
+}
+
+// identityResolver returns a function evaluating the identity template once and returning the same value on
+// subsequent calls, so a reconnect re-attaches to the same engine session
+func (connectionSettings *ConnectionSettings) identityResolver(state *session.State) func() (string, error) {
+	var identity string
+	var resolved bool
+	return func() (string, error) {
+		if resolved || connectionSettings.Identity == nil || connectionSettings.Identity.String() == "" {
+			return identity, nil
+		}
+		var user *users.User
+		if state != nil {
+			user = state.User
+		}
+		value, err := connectionSettings.Identity.ExecuteString(user)
+		if err != nil {
+			return "", errors.Wrap(err, "failed to evaluate identity template")
+		}
+		identity, resolved = value, true
+		return identity, nil
+	}
 }
 
 func (connectionSettings *ConnectionSettings) addReqHeaders(data *users.User, header http.Header) (http.Header, error) {

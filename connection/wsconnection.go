@@ -18,6 +18,7 @@ type (
 
 // GetConnectFunc get ws connect function
 func (connectWs *ConnectWsSettings) GetConnectFunc(sessionState *session.State, connectionSettings *ConnectionSettings, appGUID, externalhost string, headers, customHeaders http.Header, timeout time.Duration) ConnectFunc {
+	resolveIdentity := connectionSettings.identityResolver(sessionState)
 	return func(reconnect bool) (string, error) {
 		if sessionState == nil {
 			return appGUID, errors.New("Session state is nil")
@@ -32,7 +33,12 @@ func (connectWs *ConnectWsSettings) GetConnectFunc(sessionState *session.State, 
 		sense := enigmahandlers.NewSenseUplink(sessionState.BaseContext(), sessionState.LogEntry, sessionState.RequestMetrics, sessionState.TrafficLogger(), connectionSettings.MaxFrameSize)
 		sessionState.Connection.SetSense(sense)
 
-		url, err := connectionSettings.EngineUrl(appGUID, externalhost)
+		identity, err := resolveIdentity()
+		if err != nil {
+			return appGUID, errors.WithStack(err)
+		}
+
+		url, err := connectionSettings.EngineUrlWithIdentity(appGUID, externalhost, identity)
 		if err != nil {
 			return appGUID, errors.WithStack(err)
 		}
