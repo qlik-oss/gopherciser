@@ -134,6 +134,9 @@
     "config.connectionSettings.rawurl": [
         "Define the connect URL manually instead letting the `openapp` action do it. **Note**: The protocol must be `wss://` or `ws://`."
     ],
+    "config.connectionSettings.identity": [
+        "(optional) Engine session identity, added to the connect URL as `/identity/<identity>` so that the same user can open the same app in separate engine sessions (e.g. selections are not shared). Supports the same template syntax as `claims` (e.g. `{{uuid}}`) and is evaluated once per opened app, so a reconnect re-attaches to the same session."
+    ],
     "config.connectionSettings.security": [
         "Use TLS (SSL) (`true` / `false`)."
     ],
