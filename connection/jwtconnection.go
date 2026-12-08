@@ -55,8 +55,14 @@ type (
 
 // GetConnectFunc which establishes a connection to Qlik Sense
 func (connectJWT *ConnectJWTSettings) GetConnectFunc(sessionState *session.State, connectionSettings *ConnectionSettings, appGUID, externalhost string, headers, customHeaders http.Header, timeout time.Duration) ConnectFunc {
+	resolveIdentity := connectionSettings.identityResolver(sessionState)
 	connectFunc := func(reconnect bool) (string, error) {
-		url, err := connectionSettings.EngineUrl(appGUID, externalhost)
+		identity, err := resolveIdentity()
+		if err != nil {
+			return appGUID, errors.WithStack(err)
+		}
+
+		url, err := connectionSettings.EngineUrlWithIdentity(appGUID, externalhost, identity)
 		if err != nil {
 			return appGUID, errors.WithStack(err)
 		}
