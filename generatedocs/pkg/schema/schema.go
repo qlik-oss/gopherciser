@@ -179,13 +179,13 @@ func walk(t reflect.Type, params map[string][]string) obj {
 	if t == actionType {
 		return obj{"$ref": actionRef}
 	}
-	if e, ok := reflect.New(t).Interface().(enumer); ok {
+	if e, ok := reflect.TypeAssert[enumer](reflect.New(t)); ok {
 		keys := e.GetEnumMap().Keys()
 		sort.Strings(keys)
 		return obj{"type": "string", "enum": keys}
 	}
 
-	if _, ok := reflect.New(t).Interface().(unmarshaler); ok {
+	if _, ok := reflect.TypeAssert[unmarshaler](reflect.New(t)); ok {
 		if t.Kind() != reflect.Struct {
 			return obj{}
 		}
