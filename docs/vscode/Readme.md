@@ -24,3 +24,26 @@ Start writing the name of the snippet and press enter.
 4. Press *tab* to change package name (if needed)
 5. Press *tab*  to change description
 6. Press *tab*  to modify parameters
+
+## JSON schema for scripts
+
+The binary can print a JSON schema of its registered actions, schedulers and config sections, giving VSCode completion, hover docs and validation for scripts:
+
+```
+gopherciser script schema -o gopherciser.schema.json
+```
+
+Map the schema to scripts in `.vscode/settings.json`:
+
+```json
+{
+  "json.schemas": [
+    {
+      "fileMatch": ["/scripts/*.json"],
+      "url": "./gopherciser.schema.json"
+    }
+  ]
+}
+```
+
+Alternatively add `"$schema": "./gopherciser.schema.json"` at the top of a script.

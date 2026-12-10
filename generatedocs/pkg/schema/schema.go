@@ -1,0 +1,258 @@
+package schema
+
+import (
+	"encoding/json"
+	"reflect"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode"
+
+	"github.com/pkg/errors"
+	"github.com/qlik-oss/gopherciser/enummap"
+	"github.com/qlik-oss/gopherciser/generatedocs/generated"
+	"github.com/qlik-oss/gopherciser/generatedocs/pkg/common"
+	"github.com/qlik-oss/gopherciser/scenario"
+	"github.com/qlik-oss/gopherciser/scheduler"
+	"github.com/qlik-oss/gopherciser/users"
+)
+
+type (
+	obj map[string]any
+
+	enumer interface{ GetEnumMap() *enummap.EnumMap }
+
+	unmarshaler interface{ UnmarshalJSON([]byte) error }
+)
+
+const actionRef = "#/definitions/action"
+
+var actionType = reflect.TypeOf(scenario.Action{})
+
+// Generate returns a draft-07 JSON schema of the registered actions, schedulers and config sections.
+func Generate(d generated.DocSet) ([]byte, error) {
+	fields, err := common.Fields()
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	properties := obj{}
+	for name, field := range fields {
+		switch name {
+		case "scenario":
+			properties[name] = obj{"type": "array", "items": obj{"$ref": actionRef}}
+		case "scheduler":
+			properties[name] = schedulerSchema(d)
+		case "loginSettings":
+			properties[name] = loginSettingsSchema(reflect.TypeOf(field), d)
+		default:
+			properties[name] = walk(reflect.TypeOf(field), d.Params)
+		}
+	}
+
+	return json.MarshalIndent(obj{
+		"$schema":     "http://json-schema.org/draft-07/schema#",
+		"title":       "Gopherciser script",
+		"type":        "object",
+		"properties":  properties,
+		"definitions": obj{"action": actionSchema(d)},
+	}, "", "  ")
+}
+
+func actionSchema(d generated.DocSet) obj {
+	actions := common.Actions()
+	names := common.ActionStrings()
+	branches := make([]obj, 0, len(names))
+	for _, name := range names {
+		settings := structSchema(reflect.TypeOf(actions[name]), d.Params)
+		withDescription(settings, d.Actions[name].Description)
+		branches = append(branches, obj{
+			"if":   obj{"properties": obj{"action": obj{"pattern": caseInsensitive(name)}}, "required": []string{"action"}},
+			"then": obj{"properties": obj{"settings": settings}},
+		})
+	}
+	return obj{
+		"type": "object",
+		"properties": obj{
+			"action":   obj{"type": "string", "examples": names},
+			"label":    obj{"type": "string"},
+			"disabled": obj{"type": "boolean"},
+			"settings": obj{"type": "object"},
+		},
+		"required": []string{"action"},
+		"allOf":    branches,
+	}
+}
+
+func schedulerSchema(d generated.DocSet) obj {
+	scheds := common.Schedulers()
+	names := make([]string, 0, len(scheds))
+	for name := range scheds {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	branches := make([]obj, 0, len(names))
+	for _, name := range names {
+		then := structSchema(reflect.TypeOf(scheduler.SchedHandler(name)), d.Params)
+		withDescription(then, d.Schedulers[name].Description)
+		branches = append(branches, obj{
+			"if":   obj{"properties": obj{"type": obj{"pattern": caseInsensitive(name)}}, "required": []string{"type"}},
+			"then": then,
+		})
+	}
+	return obj{
+		"type":       "object",
+		"properties": obj{"type": obj{"type": "string", "examples": names}},
+		"required":   []string{"type"},
+		"allOf":      branches,
+	}
+}
+
+func loginSettingsSchema(t reflect.Type, d generated.DocSet) obj {
+	s := walk(t, d.Params)
+	enum := users.Type(0).GetEnumMap()
+	names := enum.Keys()
+	sort.Strings(names)
+
+	var branches []obj
+	for _, name := range names {
+		i, err := enum.Int(name)
+		if err != nil {
+			continue
+		}
+		handler := users.UserGenHandler(users.Type(i))
+		if handler == nil {
+			continue
+		}
+		branches = append(branches, obj{
+			"if":   obj{"properties": obj{"type": obj{"pattern": caseInsensitive(name)}}, "required": []string{"type"}},
+			"then": obj{"properties": obj{"settings": structSchema(reflect.TypeOf(handler), d.Params)}},
+		})
+	}
+	s["allOf"] = branches
+	return s
+}
+
+func caseInsensitive(s string) string {
+	var b strings.Builder
+	b.WriteString("^")
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			b.WriteByte('[')
+			b.WriteRune(unicode.ToLower(r))
+			b.WriteRune(unicode.ToUpper(r))
+			b.WriteByte(']')
+		} else {
+			b.WriteString(regexp.QuoteMeta(string(r)))
+		}
+	}
+	b.WriteString("$")
+	return b.String()
+}
+
+func withDescription(s obj, text string) {
+	if text != "" {
+		s["description"] = text
+		s["markdownDescription"] = text
+	}
+}
+
+func docs(params map[string][]string, key string) string {
+	lines := params[key]
+	if len(lines) == 0 {
+		return ""
+	}
+	text := lines[0]
+	for _, line := range lines[1:] {
+		text += "\n- " + line
+	}
+	return text
+}
+
+func walk(t reflect.Type, params map[string][]string) obj {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == actionType {
+		return obj{"$ref": actionRef}
+	}
+	if e, ok := reflect.New(t).Interface().(enumer); ok {
+		keys := e.GetEnumMap().Keys()
+		sort.Strings(keys)
+		return obj{"type": "string", "enum": keys}
+	}
+
+	if _, ok := reflect.New(t).Interface().(unmarshaler); ok {
+		if t.Kind() != reflect.Struct {
+			return obj{}
+		}
+		s := structSchema(t, params)
+		delete(s, "type")
+		return s
+	}
+
+	switch t.Kind() {
+	case reflect.Struct:
+		return structSchema(t, params)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return obj{"type": "integer"}
+	case reflect.Float32, reflect.Float64:
+		return obj{"type": "number"}
+	case reflect.Bool:
+		return obj{"type": "boolean"}
+	case reflect.String:
+		return obj{"type": "string"}
+	case reflect.Slice, reflect.Array:
+		return obj{"type": "array", "items": walk(t.Elem(), params)}
+	case reflect.Map:
+		return obj{"type": "object", "additionalProperties": walk(t.Elem(), params)}
+	}
+	return obj{}
+}
+
+func structSchema(t reflect.Type, params map[string][]string) obj {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	properties := obj{}
+	addFields(t, params, properties)
+	return obj{"type": "object", "properties": properties}
+}
+
+func addFields(t reflect.Type, params map[string][]string, properties obj) {
+	if t.String() == "synced.Template" {
+		return
+	}
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		name, ignore := common.JsonTagName(field.Tag)
+		if ignore || (field.PkgPath != "" && !field.Anonymous) {
+			continue
+		}
+
+		docKey, flags, _ := strings.Cut(field.Tag.Get("doc-key"), ",")
+		if strings.Contains(flags, "recursive") {
+			continue
+		}
+
+		if field.Anonymous && name == "" {
+			ft := field.Type
+			for ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			if ft.Kind() == reflect.Struct {
+				addFields(ft, params, properties)
+			}
+			continue
+		}
+		if name == "" {
+			name = field.Name
+		}
+
+		prop := walk(field.Type, params)
+		withDescription(prop, docs(params, docKey))
+		properties[name] = prop
+	}
+}

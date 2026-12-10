@@ -10,9 +10,10 @@ type DocSet struct {
 	Actions    map[string]common.DocEntry
 	Config     map[string]common.DocEntry
 	Schedulers map[string]common.DocEntry
+	Params     map[string][]string
 }
 
-var docs = DocSet{Actions: Actions, Config: Config, Schedulers: Schedulers}
+var docs = DocSet{Actions: Actions, Config: Config, Schedulers: Schedulers, Params: Params}
 
 func SetDocs(d DocSet) { docs = d }
 
