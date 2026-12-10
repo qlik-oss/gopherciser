@@ -27,7 +27,7 @@ type (
 
 const actionRef = "#/definitions/action"
 
-var actionType = reflect.TypeOf(scenario.Action{})
+var actionType = reflect.TypeFor[scenario.Action]()
 
 // Generate returns a draft-07 JSON schema of the registered actions, schedulers and config sections.
 func Generate(d generated.DocSet) ([]byte, error) {
@@ -163,11 +163,13 @@ func docs(params map[string][]string, key string) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	text := lines[0]
+	var text strings.Builder
+	text.WriteString(lines[0])
 	for _, line := range lines[1:] {
-		text += "\n- " + line
+		text.WriteString("\n- ")
+		text.WriteString(line)
 	}
-	return text
+	return text.String()
 }
 
 func walk(t reflect.Type, params map[string][]string) obj {
@@ -225,8 +227,8 @@ func addFields(t reflect.Type, params map[string][]string, properties obj) {
 	if t.String() == "synced.Template" {
 		return
 	}
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
+	for field := range t.Fields() {
+		field := field
 		name, ignore := common.JsonTagName(field.Tag)
 		if ignore || (field.PkgPath != "" && !field.Anonymous) {
 			continue
