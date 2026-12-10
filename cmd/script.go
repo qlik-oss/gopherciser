@@ -106,6 +106,7 @@ var templateCmd = &cobra.Command{
 			_, _ = fmt.Fprintf(os.Stderr, "error marshling template config:\n%v\n", err)
 			return
 		}
+		jsonCfg = append([]byte("{\n  \"$schema\": \"./gopherciser.schema.json\","), jsonCfg[1:]...)
 
 		scenarioFile, err := os.Create(cfgFile)
 		if err != nil {
