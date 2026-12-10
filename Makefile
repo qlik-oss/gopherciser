@@ -21,12 +21,16 @@ else
 	endif
 endif
 
-.PHONY: clean build lint test alltests initwiki genwiki build-docker attribution changelog
+.PHONY: clean build lint test alltests initwiki genwiki build-docker attribution changelog schema
 
 # Compile Go packages
 build: clean
 	./scripts/build.sh $(PREFIX) $(BIN) $(BIN_NAME)
-	$(OSFLAG) version
+	$(MAKE) schema
+
+# Generate json schema for scripts using the binary for the current platform
+schema:
+	$(OSFLAG) script schema -o $(BIN)/gopherciser.schema.json
 
 # Lint the code
 lint:
