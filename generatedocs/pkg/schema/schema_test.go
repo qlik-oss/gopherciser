@@ -3,6 +3,7 @@ package schema
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/qlik-oss/gopherciser/generatedocs/generated"
@@ -33,6 +34,14 @@ func TestGenerate(t *testing.T) {
 		}
 		t.Fatalf("no %s branch for %s", section, pattern)
 		return nil
+	}
+
+	actionProp := s["definitions"].(map[string]any)["action"].(map[string]any)["properties"].(map[string]any)["action"].(map[string]any)
+	actionRe := regexp.MustCompile(actionProp["pattern"].(string))
+	for in, want := range map[string]bool{"openapp": true, "OpenApp": true, "notanaction": false, "openappx": false} {
+		if actionRe.MatchString(in) != want {
+			t.Errorf("action pattern match of %q should be %v", in, want)
+		}
 	}
 
 	openapp := branch("scenario", "action", caseInsensitive("openapp"))
@@ -95,6 +104,12 @@ func TestGenerate(t *testing.T) {
 	loginProps := login["properties"].(map[string]any)
 	if loginProps["type"] == nil || loginProps["settings"] == nil {
 		t.Errorf("loginSettings should have type and settings: %v", loginProps)
+	}
+	loginTypeRe := regexp.MustCompile(loginProps["type"].(map[string]any)["pattern"].(string))
+	for in, want := range map[string]bool{"prefix": true, "Prefix": true, "nosuchtype": false} {
+		if loginTypeRe.MatchString(in) != want {
+			t.Errorf("login type pattern match of %q should be %v", in, want)
+		}
 	}
 	prefix := branch("loginSettings", "type", caseInsensitive("prefix"))
 	prefixSettings := prefix["properties"].(map[string]any)["settings"].(map[string]any)["properties"].(map[string]any)

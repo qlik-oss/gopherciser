@@ -79,7 +79,7 @@ func actionSchema(d generated.DocSet) obj {
 	return obj{
 		"type": "object",
 		"properties": obj{
-			"action":   obj{"type": "string", "examples": names},
+			"action":   obj{"type": "string", "examples": names, "pattern": caseInsensitive(names...), "patternErrorMessage": "Unknown action"},
 			"label":    obj{"type": "string"},
 			"disabled": obj{"type": "boolean"},
 			"settings": obj{"type": "object"},
@@ -183,7 +183,7 @@ func schedulerSchema(d generated.DocSet) obj {
 	}
 	return obj{
 		"type":            "object",
-		"properties":      obj{"type": obj{"type": "string", "examples": names}},
+		"properties":      obj{"type": obj{"type": "string", "enum": names}},
 		"required":        []string{"type"},
 		"allOf":           branches,
 		"defaultSnippets": snippets,
@@ -214,6 +214,7 @@ func loginSettingsSchema(t reflect.Type, d generated.DocSet) obj {
 		snippets = append(snippets, obj{"label": name, "description": firstSentence(d.Config["loginSettings"].Description), "body": body})
 		branches = append(branches, branch("type", name, obj{"properties": obj{"settings": structSchema(reflect.TypeOf(handler), d.Params)}}))
 	}
+	s["properties"].(obj)["type"] = obj{"type": "string", "examples": names, "pattern": caseInsensitive(names...), "patternErrorMessage": "Unknown login type"}
 	s["allOf"] = branches
 	s["defaultSnippets"] = snippets
 	return s
@@ -234,20 +235,25 @@ func branch(key, name string, then obj) obj {
 	}
 }
 
-func caseInsensitive(s string) string {
+func caseInsensitive(names ...string) string {
 	var b strings.Builder
-	b.WriteString("^")
-	for _, r := range s {
-		if unicode.IsLetter(r) {
-			b.WriteByte('[')
-			b.WriteRune(unicode.ToLower(r))
-			b.WriteRune(unicode.ToUpper(r))
-			b.WriteByte(']')
-		} else {
-			b.WriteString(regexp.QuoteMeta(string(r)))
+	b.WriteString("^(?:")
+	for i, s := range names {
+		if i > 0 {
+			b.WriteByte('|')
+		}
+		for _, r := range s {
+			if unicode.IsLetter(r) {
+				b.WriteByte('[')
+				b.WriteRune(unicode.ToLower(r))
+				b.WriteRune(unicode.ToUpper(r))
+				b.WriteByte(']')
+			} else {
+				b.WriteString(regexp.QuoteMeta(string(r)))
+			}
 		}
 	}
-	b.WriteString("$")
+	b.WriteString(")$")
 	return b.String()
 }
 
