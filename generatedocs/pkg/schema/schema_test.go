@@ -53,6 +53,23 @@ func TestGenerate(t *testing.T) {
 		t.Errorf("iterated actions items should reference action definition: %v", actions)
 	}
 
+	var openappSnippet map[string]any
+	for _, sn := range s["definitions"].(map[string]any)["action"].(map[string]any)["defaultSnippets"].([]any) {
+		if sn.(map[string]any)["label"] == "openapp" {
+			openappSnippet = sn.(map[string]any)
+		}
+	}
+	if openappSnippet == nil {
+		t.Fatal("no openapp snippet")
+	}
+	body := openappSnippet["body"].(map[string]any)
+	if body["action"] != "openapp" {
+		t.Errorf("openapp snippet action: %v", body)
+	}
+	if _, ok := body["settings"].(map[string]any); !ok {
+		t.Errorf("openapp snippet should have settings object: %v", body)
+	}
+
 	simple := branch("scheduler", "type", caseInsensitive("simple"))
 	timeBuf := simple["properties"].(map[string]any)["iterationtimebuffer"].(map[string]any)["properties"].(map[string]any)
 	duration := timeBuf["duration"].(map[string]any)

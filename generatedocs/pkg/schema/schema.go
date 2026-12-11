@@ -63,7 +63,9 @@ func actionSchema(d generated.DocSet) obj {
 	actions := common.Actions()
 	names := common.ActionStrings()
 	branches := make([]obj, 0, len(names))
+	snippets := make([]obj, 0, len(names))
 	for _, name := range names {
+		snippets = append(snippets, actionSnippet(name, actions[name], d.Actions[name].Description))
 		settings := structSchema(reflect.TypeOf(actions[name]), d.Params)
 		withDescription(settings, d.Actions[name].Description)
 		branches = append(branches, obj{
@@ -79,9 +81,64 @@ func actionSchema(d generated.DocSet) obj {
 			"disabled": obj{"type": "boolean"},
 			"settings": obj{"type": "object"},
 		},
-		"required": []string{"action"},
-		"allOf":    branches,
+		"required":        []string{"action"},
+		"allOf":           branches,
+		"defaultSnippets": snippets,
 	}
+}
+
+func actionSnippet(name string, settings any, description string) obj {
+	body := obj{"action": name, "label": "$1"}
+	fillNilSlices(reflect.ValueOf(settings))
+	if raw, err := json.Marshal(settings); err == nil {
+		var defaults any
+		if json.Unmarshal(raw, &defaults) == nil {
+			body["settings"] = escapeSnippet(defaults)
+		}
+	}
+	return obj{"label": name, "description": firstSentence(description), "body": body}
+}
+
+func firstSentence(text string) string {
+	for line := range strings.SplitSeq(text, "\n") {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			return line
+		}
+	}
+	return ""
+}
+
+func fillNilSlices(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			fillNilSlices(v.Elem())
+		}
+	case reflect.Struct:
+		for _, f := range v.Fields() {
+			fillNilSlices(f)
+		}
+	case reflect.Slice:
+		if v.IsNil() && v.CanSet() {
+			v.Set(reflect.MakeSlice(v.Type(), 0, 0))
+		}
+	}
+}
+
+func escapeSnippet(v any) any {
+	switch v := v.(type) {
+	case string:
+		return strings.NewReplacer(`\`, `\\`, "$", `\$`, "}", `\}`).Replace(v)
+	case []any:
+		for i := range v {
+			v[i] = escapeSnippet(v[i])
+		}
+	case map[string]any:
+		for k := range v {
+			v[k] = escapeSnippet(v[k])
+		}
+	}
+	return v
 }
 
 func schedulerSchema(d generated.DocSet) obj {
