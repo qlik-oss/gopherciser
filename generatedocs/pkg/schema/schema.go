@@ -27,6 +27,9 @@ type (
 
 const actionRef = "#/definitions/action"
 
+// anyType accepts every JSON type, for values parsed by custom unmarshalers.
+var anyType = []string{"object", "array", "string", "number", "boolean", "null"}
+
 var actionType = reflect.TypeFor[scenario.Action]()
 
 // Generate returns a draft-07 JSON schema of the registered actions, schedulers and config sections.
@@ -47,6 +50,7 @@ func Generate(d generated.DocSet) ([]byte, error) {
 			properties[name] = loginSettingsSchema(reflect.TypeOf(field), d)
 		default:
 			prop := walk(reflect.TypeOf(field), d.Params)
+			prop["type"] = "object"
 			prop["defaultSnippets"] = []obj{{"label": name, "description": firstSentence(d.Config[name].Description), "body": defaults(field)}}
 			properties[name] = prop
 		}
@@ -70,10 +74,7 @@ func actionSchema(d generated.DocSet) obj {
 		snippets = append(snippets, actionSnippet(name, actions[name], d.Actions[name].Description))
 		settings := structSchema(reflect.TypeOf(actions[name]), d.Params)
 		withDescription(settings, d.Actions[name].Description)
-		branches = append(branches, obj{
-			"if":   obj{"properties": obj{"action": obj{"pattern": caseInsensitive(name)}}, "required": []string{"action"}},
-			"then": obj{"properties": obj{"settings": settings}},
-		})
+		branches = append(branches, branch("action", name, obj{"properties": obj{"settings": settings}}))
 	}
 	return obj{
 		"type": "object",
@@ -178,10 +179,7 @@ func schedulerSchema(d generated.DocSet) obj {
 		snippets = append(snippets, obj{"label": name, "description": firstSentence(d.Schedulers[name].Description), "body": obj{"type": name, "settings": marshaled["settings"]}})
 		then := structSchema(reflect.TypeOf(scheduler.SchedHandler(name)), d.Params)
 		withDescription(then, d.Schedulers[name].Description)
-		branches = append(branches, obj{
-			"if":   obj{"properties": obj{"type": obj{"pattern": caseInsensitive(name)}}, "required": []string{"type"}},
-			"then": then,
-		})
+		branches = append(branches, branch("type", name, then))
 	}
 	return obj{
 		"type":            "object",
@@ -194,6 +192,7 @@ func schedulerSchema(d generated.DocSet) obj {
 
 func loginSettingsSchema(t reflect.Type, d generated.DocSet) obj {
 	s := walk(t, d.Params)
+	s["type"] = "object"
 	enum := users.Type(0).GetEnumMap()
 	names := enum.Keys()
 	sort.Strings(names)
@@ -213,14 +212,26 @@ func loginSettingsSchema(t reflect.Type, d generated.DocSet) obj {
 			body["settings"] = v
 		}
 		snippets = append(snippets, obj{"label": name, "description": firstSentence(d.Config["loginSettings"].Description), "body": body})
-		branches = append(branches, obj{
-			"if":   obj{"properties": obj{"type": obj{"pattern": caseInsensitive(name)}}, "required": []string{"type"}},
-			"then": obj{"properties": obj{"settings": structSchema(reflect.TypeOf(handler), d.Params)}},
-		})
+		branches = append(branches, branch("type", name, obj{"properties": obj{"settings": structSchema(reflect.TypeOf(handler), d.Params)}}))
 	}
 	s["allOf"] = branches
 	s["defaultSnippets"] = snippets
 	return s
+}
+
+// branch applies then when the string property key matches name. Every node has a
+// type because JsonTools rejects schemas without one.
+func branch(key, name string, then obj) obj {
+	then["type"] = "object"
+	return obj{
+		"type": "object",
+		"if": obj{
+			"type":       "object",
+			"properties": obj{key: obj{"type": "string", "pattern": caseInsensitive(name)}},
+			"required":   []string{key},
+		},
+		"then": then,
+	}
 }
 
 func caseInsensitive(s string) string {
@@ -276,10 +287,10 @@ func walk(t reflect.Type, params map[string][]string) obj {
 
 	if _, ok := reflect.TypeAssert[unmarshaler](reflect.New(t)); ok {
 		if t.Kind() != reflect.Struct {
-			return obj{}
+			return obj{"type": anyType}
 		}
 		s := structSchema(t, params)
-		delete(s, "type")
+		s["type"] = anyType
 		return s
 	}
 
@@ -300,7 +311,7 @@ func walk(t reflect.Type, params map[string][]string) obj {
 	case reflect.Map:
 		return obj{"type": "object", "additionalProperties": walk(t.Elem(), params)}
 	}
-	return obj{}
+	return obj{"type": anyType}
 }
 
 func structSchema(t reflect.Type, params map[string][]string) obj {

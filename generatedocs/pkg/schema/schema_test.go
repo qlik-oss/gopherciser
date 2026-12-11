@@ -2,6 +2,7 @@ package schema
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/qlik-oss/gopherciser/generatedocs/generated"
@@ -86,8 +87,8 @@ func TestGenerate(t *testing.T) {
 	simple := branch("scheduler", "type", caseInsensitive("simple"))
 	timeBuf := simple["properties"].(map[string]any)["iterationtimebuffer"].(map[string]any)["properties"].(map[string]any)
 	duration := timeBuf["duration"].(map[string]any)
-	if _, ok := duration["type"]; ok {
-		t.Errorf("iterationtimebuffer.duration should not have a type (custom unmarshaler): %v", duration)
+	if _, ok := duration["type"].([]any); !ok {
+		t.Errorf("iterationtimebuffer.duration should accept any type (custom unmarshaler): %v", duration)
 	}
 
 	login := props["loginSettings"].(map[string]any)
@@ -108,4 +109,40 @@ func TestGenerate(t *testing.T) {
 	if len(conn["defaultSnippets"].([]any)) == 0 {
 		t.Errorf("connectionSettings should have a snippet: %v", conn)
 	}
+
+	var check func(path string, n any)
+	check = func(path string, n any) {
+		m, ok := n.(map[string]any)
+		if !ok {
+			return
+		}
+		if !hasAny(m, "$ref", "anyOf", "type", "enum") {
+			t.Errorf("schema node without $ref, anyOf, type or enum (rejected by JsonTools): %s", path)
+		}
+		for _, key := range []string{"properties", "definitions"} {
+			children, _ := m[key].(map[string]any)
+			for name, child := range children {
+				check(path+"/"+key+"/"+name, child)
+			}
+		}
+		for _, key := range []string{"items", "additionalProperties", "if", "then"} {
+			check(path+"/"+key, m[key])
+		}
+		for _, key := range []string{"allOf", "anyOf"} {
+			children, _ := m[key].([]any)
+			for i, child := range children {
+				check(fmt.Sprintf("%s/%s/%d", path, key, i), child)
+			}
+		}
+	}
+	check("", s)
+}
+
+func hasAny(m map[string]any, keys ...string) bool {
+	for _, k := range keys {
+		if _, ok := m[k]; ok {
+			return true
+		}
+	}
+	return false
 }
