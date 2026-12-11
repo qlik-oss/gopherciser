@@ -6,6 +6,7 @@
 [architecture]: ./docs/dev/architecture.md
 [develop]: ./docs/dev/develop.md
 [generate-docs]: ./generatedocs/README.md
+[editor-schema]: ./docs/schema.md
 
 ![Gopherciser logo](docs/images/logo.png)
 
@@ -13,7 +14,7 @@
 
 [![CircleCI](https://circleci.com/gh/qlik-oss/gopherciser.svg?style=svg)](https://circleci.com/gh/qlik-oss/gopherciser)
 
-[wiki] | [QSEST] | [enigma-go] | [build-cli] | [build-docker] | [develop] | [generate-docs] | [architecture]
+[wiki] | [QSEST] | [enigma-go] | [build-cli] | [build-docker] | [develop] | [generate-docs] | [architecture] | [editor-schema]
 
 # Overview
 
@@ -22,6 +23,8 @@ Gopherciser is used for load testing (that is, stress testing and performance me
 Gopherciser can run standalone, but is also included in the Qlik Sense Enterprise Scalability Tools ([QSEST]), which is available for download.
 
 For more information on how to perform load testing with Gopherciser see the [wiki], this readme documents building and development of gopherciser.
+
+For completion and validation when writing scripts in VSCode or Neovim, see [editor-schema].
 
 ## Cloning repo
 
