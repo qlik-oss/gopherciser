@@ -46,7 +46,9 @@ func Generate(d generated.DocSet) ([]byte, error) {
 		case "loginSettings":
 			properties[name] = loginSettingsSchema(reflect.TypeOf(field), d)
 		default:
-			properties[name] = walk(reflect.TypeOf(field), d.Params)
+			prop := walk(reflect.TypeOf(field), d.Params)
+			prop["defaultSnippets"] = []obj{{"label": name, "description": firstSentence(d.Config[name].Description), "body": defaults(field)}}
+			properties[name] = prop
 		}
 	}
 
@@ -89,14 +91,28 @@ func actionSchema(d generated.DocSet) obj {
 
 func actionSnippet(name string, settings any, description string) obj {
 	body := obj{"action": name, "label": "$1"}
-	fillNilSlices(reflect.ValueOf(settings))
-	if raw, err := json.Marshal(settings); err == nil {
-		var defaults any
-		if json.Unmarshal(raw, &defaults) == nil {
-			body["settings"] = escapeSnippet(defaults)
-		}
+	if v := defaults(settings); v != nil {
+		body["settings"] = v
 	}
 	return obj{"label": name, "description": firstSentence(description), "body": body}
+}
+
+func defaults(v any) any {
+	if rv := reflect.ValueOf(v); rv.Kind() != reflect.Pointer {
+		cp := reflect.New(rv.Type())
+		cp.Elem().Set(rv)
+		v = cp.Interface()
+	}
+	fillNilSlices(reflect.ValueOf(v), map[uintptr]bool{})
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	var out any
+	if json.Unmarshal(raw, &out) != nil {
+		return nil
+	}
+	return escapeSnippet(out)
 }
 
 func firstSentence(text string) string {
@@ -108,15 +124,16 @@ func firstSentence(text string) string {
 	return ""
 }
 
-func fillNilSlices(v reflect.Value) {
+func fillNilSlices(v reflect.Value, seen map[uintptr]bool) {
 	switch v.Kind() {
 	case reflect.Pointer:
-		if !v.IsNil() {
-			fillNilSlices(v.Elem())
+		if !v.IsNil() && !seen[v.Pointer()] {
+			seen[v.Pointer()] = true
+			fillNilSlices(v.Elem(), seen)
 		}
 	case reflect.Struct:
 		for _, f := range v.Fields() {
-			fillNilSlices(f)
+			fillNilSlices(f, seen)
 		}
 	case reflect.Slice:
 		if v.IsNil() && v.CanSet() {
@@ -135,6 +152,10 @@ func escapeSnippet(v any) any {
 		}
 	case map[string]any:
 		for k := range v {
+			if v[k] == nil {
+				delete(v, k)
+				continue
+			}
 			v[k] = escapeSnippet(v[k])
 		}
 	}
@@ -150,7 +171,11 @@ func schedulerSchema(d generated.DocSet) obj {
 	sort.Strings(names)
 
 	branches := make([]obj, 0, len(names))
+	snippets := make([]obj, 0, len(names))
 	for _, name := range names {
+		handler := scheduler.SchedHandler(name)
+		marshaled, _ := defaults(handler).(map[string]any)
+		snippets = append(snippets, obj{"label": name, "description": firstSentence(d.Schedulers[name].Description), "body": obj{"type": name, "settings": marshaled["settings"]}})
 		then := structSchema(reflect.TypeOf(scheduler.SchedHandler(name)), d.Params)
 		withDescription(then, d.Schedulers[name].Description)
 		branches = append(branches, obj{
@@ -159,10 +184,11 @@ func schedulerSchema(d generated.DocSet) obj {
 		})
 	}
 	return obj{
-		"type":       "object",
-		"properties": obj{"type": obj{"type": "string", "examples": names}},
-		"required":   []string{"type"},
-		"allOf":      branches,
+		"type":            "object",
+		"properties":      obj{"type": obj{"type": "string", "examples": names}},
+		"required":        []string{"type"},
+		"allOf":           branches,
+		"defaultSnippets": snippets,
 	}
 }
 
@@ -172,7 +198,7 @@ func loginSettingsSchema(t reflect.Type, d generated.DocSet) obj {
 	names := enum.Keys()
 	sort.Strings(names)
 
-	var branches []obj
+	var branches, snippets []obj
 	for _, name := range names {
 		i, err := enum.Int(name)
 		if err != nil {
@@ -182,12 +208,18 @@ func loginSettingsSchema(t reflect.Type, d generated.DocSet) obj {
 		if handler == nil {
 			continue
 		}
+		body := obj{"type": name}
+		if v := defaults(handler); v != nil {
+			body["settings"] = v
+		}
+		snippets = append(snippets, obj{"label": name, "description": firstSentence(d.Config["loginSettings"].Description), "body": body})
 		branches = append(branches, obj{
 			"if":   obj{"properties": obj{"type": obj{"pattern": caseInsensitive(name)}}, "required": []string{"type"}},
 			"then": obj{"properties": obj{"settings": structSchema(reflect.TypeOf(handler), d.Params)}},
 		})
 	}
 	s["allOf"] = branches
+	s["defaultSnippets"] = snippets
 	return s
 }
 

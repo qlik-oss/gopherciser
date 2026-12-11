@@ -70,6 +70,19 @@ func TestGenerate(t *testing.T) {
 		t.Errorf("openapp snippet should have settings object: %v", body)
 	}
 
+	var simpleSnippet map[string]any
+	for _, sn := range props["scheduler"].(map[string]any)["defaultSnippets"].([]any) {
+		if sn.(map[string]any)["label"] == "simple" {
+			simpleSnippet = sn.(map[string]any)["body"].(map[string]any)
+		}
+	}
+	if simpleSnippet["type"] != "simple" {
+		t.Errorf("simple scheduler snippet type: %v", simpleSnippet)
+	}
+	if _, ok := simpleSnippet["settings"].(map[string]any); !ok {
+		t.Errorf("simple scheduler snippet should have settings object: %v", simpleSnippet)
+	}
+
 	simple := branch("scheduler", "type", caseInsensitive("simple"))
 	timeBuf := simple["properties"].(map[string]any)["iterationtimebuffer"].(map[string]any)["properties"].(map[string]any)
 	duration := timeBuf["duration"].(map[string]any)
@@ -91,5 +104,8 @@ func TestGenerate(t *testing.T) {
 	conn := props["connectionSettings"].(map[string]any)
 	if len(conn["properties"].(map[string]any)) == 0 {
 		t.Errorf("connectionSettings should have properties: %v", conn)
+	}
+	if len(conn["defaultSnippets"].([]any)) == 0 {
+		t.Errorf("connectionSettings should have a snippet: %v", conn)
 	}
 }
