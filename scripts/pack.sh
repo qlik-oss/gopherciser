@@ -55,6 +55,12 @@ if [[ ! -e "$BIN"/Readme.txt ]]; then
   exit 6
 fi
 
+# check for json schema
+if [[ ! -e "$BIN"/gopherciser.schema.json ]]; then
+  echo "gopherciser.schema.json not found"
+  exit 13
+fi
+
 Pack(){
   if [ $# -ne 2 ]; then
     echo "Pack called with $# arguments"
@@ -94,6 +100,9 @@ Pack(){
 
   # copy documentation
   cp -r "$BIN"/Readme.txt "$PACK"/"$destination"/Readme.txt
+
+  # copy json schema
+  cp "$BIN"/gopherciser.schema.json "$PACK"/"$destination"
 
 
   # zip folders

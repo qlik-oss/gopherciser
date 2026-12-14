@@ -8,6 +8,8 @@ import (
 	"github.com/goccy/go-json"
 	"github.com/qlik-oss/gopherciser/appstructure"
 	"github.com/qlik-oss/gopherciser/config"
+	"github.com/qlik-oss/gopherciser/generatedocs/generated"
+	"github.com/qlik-oss/gopherciser/generatedocs/pkg/schema"
 	"github.com/spf13/cobra"
 )
 
@@ -21,6 +23,9 @@ var (
 
 	// validate command parameters
 	printJSON bool
+
+	// schema command parameters
+	schemaOutput string
 )
 
 func init() {
@@ -40,6 +45,10 @@ func init() {
 	AddConfigParameter(templateCmd)
 	templateCmd.Flags().BoolVarP(&scriptOverwrite, "force", "f", false, "overwrite existing script file")
 	templateCmd.Flags().BoolVarP(&scriptEmpty, "empty", "e", false, "generate empty template")
+
+	// schema sub command
+	scriptCmd.AddCommand(schemaCmd)
+	schemaCmd.Flags().StringVarP(&schemaOutput, "output", "o", "", "output file. Defaults to stdout")
 
 	// structure sub command
 	scriptCmd.AddCommand(structureCmd)
@@ -97,6 +106,7 @@ var templateCmd = &cobra.Command{
 			_, _ = fmt.Fprintf(os.Stderr, "error marshling template config:\n%v\n", err)
 			return
 		}
+		jsonCfg = append([]byte("{\n  \"$schema\": \"./gopherciser.schema.json\","), jsonCfg[1:]...)
 
 		scenarioFile, err := os.Create(cfgFile)
 		if err != nil {
@@ -112,6 +122,29 @@ var templateCmd = &cobra.Command{
 			_, _ = fmt.Fprintf(os.Stderr, "error while writing to file<%s>: %v\n", cfgFile, err)
 		}
 		fmt.Printf("%s written successfully.\n", cfgFile)
+	},
+}
+
+var schemaCmd = &cobra.Command{
+	Use:     "schema",
+	Aliases: []string{"sc"},
+	Short:   "Generate JSON schema for scripts",
+	Long:    `Generate JSON schema of all registered actions, schedulers and config sections, for use with editors such as VS Code.`,
+	Run: func(cmd *cobra.Command, args []string) {
+		out, err := schema.Generate(generated.Docs())
+		if err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "failed to generate schema: %v\n", err)
+			os.Exit(ExitCodeJSONParseError)
+		}
+
+		if schemaOutput == "" {
+			fmt.Println(string(out))
+			return
+		}
+		if err := os.WriteFile(schemaOutput, out, 0o644); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "failed to write file<%s>: %v\n", schemaOutput, err)
+			os.Exit(ExitCodeJSONParseError)
+		}
 	},
 }
 
