@@ -176,9 +176,21 @@ func (dialer *WsDialer) Dial(ctx context.Context) error {
 	var br *bufio.Reader
 	dialer.Conn, br, _ /*hs*/, err = dialer.Dialer.Dial(ctx, dialer.url.String())
 	if br != nil {
-		gobwas.PutReader(br)
+		// br holds frames the server sent in the same read as its handshake response, e.g. the
+		// engine's OnConnected, and must be read before the connection itself.
+		dialer.Conn = &bufferedConn{Conn: dialer.Conn, reader: br}
 	}
 	return errors.WithStack(err)
+}
+
+// bufferedConn reads the bytes the handshake read ahead before reading the connection.
+type bufferedConn struct {
+	net.Conn
+	reader *bufio.Reader
+}
+
+func (conn *bufferedConn) Read(p []byte) (int, error) {
+	return conn.reader.Read(p)
 }
 
 // WriteMessage Write message to a frame on the websocket
