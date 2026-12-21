@@ -24,7 +24,11 @@ func TestReadFrameSentWithHandshake(t *testing.T) {
 	defer func() { _ = listener.Close() }()
 
 	firstFrame := []byte(`{"jsonrpc":"2.0","method":"OnConnected","params":{"qSessionState":"SESSION_CREATED"}}`)
+	secondFrame := []byte(`{"jsonrpc":"2.0","id":1,"result":{}}`)
 	served := make(chan error, 1)
+	next := make(chan struct{})
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -46,7 +50,13 @@ func TestReadFrameSentWithHandshake(t *testing.T) {
 		}
 		_, err = conn.Write(response.Bytes()) // handshake response and first frame in one write
 		served <- err
-		time.Sleep(time.Second)
+		select {
+		case <-next: // second frame in its own write, after the handshake buffer is drained
+			_ = gobwas.WriteFrame(conn, gobwas.NewTextFrame(secondFrame))
+		case <-done:
+			return
+		}
+		<-done
 	}()
 
 	url, err := neturl.Parse("ws://" + listener.Addr().String() + "/app/test")
@@ -74,6 +84,18 @@ func TestReadFrameSentWithHandshake(t *testing.T) {
 	}
 	if length != len(firstFrame) || !bytes.Equal(message, firstFrame) {
 		t.Errorf("unexpected first frame length<%d> message<%s>", length, message)
+	}
+
+	close(next)
+	length, message, err = dialer.ReadMessage()
+	if err != nil {
+		t.Fatalf("second frame lost: %v", err)
+	}
+	if length != len(secondFrame) || !bytes.Equal(message, secondFrame) {
+		t.Errorf("unexpected second frame length<%d> message<%s>", length, message)
+	}
+	if conn, ok := dialer.Conn.(*bufferedConn); !ok || conn.reader != nil {
+		t.Errorf("handshake buffer not released after it was drained: conn<%T>", dialer.Conn)
 	}
 }
 

@@ -183,14 +183,23 @@ func (dialer *WsDialer) Dial(ctx context.Context) error {
 	return errors.WithStack(err)
 }
 
-// bufferedConn reads the bytes the handshake read ahead before reading the connection.
+// bufferedConn reads the bytes the handshake read ahead before reading the connection. Once they
+// are read the reader goes back to the pool and reads go to the connection directly. Not safe for
+// concurrent reads, the websocket has a single reader.
 type bufferedConn struct {
 	net.Conn
 	reader *bufio.Reader
 }
 
 func (conn *bufferedConn) Read(p []byte) (int, error) {
-	return conn.reader.Read(p)
+	if conn.reader != nil {
+		if conn.reader.Buffered() > 0 {
+			return conn.reader.Read(p) // served from the buffer without reading the connection
+		}
+		gobwas.PutReader(conn.reader)
+		conn.reader = nil
+	}
+	return conn.Conn.Read(p)
 }
 
 // WriteMessage Write message to a frame on the websocket
