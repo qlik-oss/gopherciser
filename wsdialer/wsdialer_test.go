@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	neturl "net/url"
@@ -96,6 +98,50 @@ func TestReadFrameSentWithHandshake(t *testing.T) {
 	}
 	if conn, ok := dialer.Conn.(*bufferedConn); !ok || conn.reader != nil {
 		t.Errorf("handshake buffer not released after it was drained: conn<%T>", dialer.Conn)
+	}
+}
+
+// TestHandshakeRefusalKeepsStatusRetryAfterAndBody makes sure a refused upgrade reports why, not only its status.
+func TestHandshakeRefusalKeepsStatusRetryAfterAndBody(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+
+	body := `{"error":{"code":503,"message":"no capacity for the session now: try again in 5 s","status":"UNAVAILABLE"}}`
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
+			return
+		}
+		_, _ = fmt.Fprintf(conn, "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+	}()
+
+	url, err := neturl.Parse("ws://" + listener.Addr().String() + "/app/test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialer, err := New(url, http.Header{}, nil, 5*time.Second, false, "test", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = dialer.Dial(t.Context())
+
+	var refusal *HandshakeStatusError
+	if !errors.As(err, &refusal) {
+		t.Fatalf("expected a HandshakeStatusError, got %v", err)
+	}
+	if refusal.Status != http.StatusServiceUnavailable || refusal.RetryAfter != "5" || refusal.Body != body {
+		t.Errorf("unexpected refusal status<%d> retry-after<%s> body<%s>", refusal.Status, refusal.RetryAfter, refusal.Body)
+	}
+	var status gobwas.StatusError
+	if !errors.As(err, &status) || int(status) != http.StatusServiceUnavailable {
+		t.Errorf("expected the gobwas.StatusError 503 to stay reachable, got %v", err)
 	}
 }
 

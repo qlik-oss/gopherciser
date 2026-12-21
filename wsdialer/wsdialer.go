@@ -172,15 +172,63 @@ func (dialer *WsDialer) Dial(ctx context.Context) error {
 		dialer.Timeout = time.Minute
 	}
 
+	var refusal *HandshakeStatusError
+	dialer.Dialer.OnStatusError = func(status int, _ []byte, response io.Reader) {
+		refusal = readHandshakeRefusal(status, response)
+	}
+
 	var err error
 	var br *bufio.Reader
 	dialer.Conn, br, _ /*hs*/, err = dialer.Dialer.Dial(ctx, dialer.url.String())
+	if refusal != nil {
+		return errors.WithStack(refusal)
+	}
 	if br != nil {
 		// br holds frames the server sent in the same read as its handshake response, e.g. the
 		// engine's OnConnected, and must be read before the connection itself.
 		dialer.Conn = &bufferedConn{Conn: dialer.Conn, reader: br}
 	}
 	return errors.WithStack(err)
+}
+
+// maxRefusalBodySize bounds how much of a refused handshake's body is kept in its error.
+const maxRefusalBodySize = 4096
+
+// HandshakeStatusError is a websocket handshake the server answered with a status other than 101,
+// with the response's Retry-After and the start of its body, which often says why.
+type HandshakeStatusError struct {
+	Status     int
+	RetryAfter string
+	Body       string
+}
+
+func (refusal *HandshakeStatusError) Error() string {
+	message := gobwas.StatusError(refusal.Status).Error()
+	if refusal.RetryAfter != "" {
+		message += ", Retry-After: " + refusal.RetryAfter
+	}
+	if refusal.Body != "" {
+		message += ", body: " + refusal.Body
+	}
+	return message
+}
+
+// Unwrap lets errors.As find the gobwas.StatusError.
+func (refusal *HandshakeStatusError) Unwrap() error {
+	return gobwas.StatusError(refusal.Status)
+}
+
+func readHandshakeRefusal(status int, response io.Reader) *HandshakeStatusError {
+	refusal := &HandshakeStatusError{Status: status}
+	parsed, err := http.ReadResponse(bufio.NewReader(response), nil)
+	if err != nil {
+		return refusal
+	}
+	defer func() { _ = parsed.Body.Close() }()
+	refusal.RetryAfter = parsed.Header.Get("Retry-After")
+	body, _ := io.ReadAll(io.LimitReader(parsed.Body, maxRefusalBodySize))
+	refusal.Body = strings.TrimSpace(string(body))
+	return refusal
 }
 
 // bufferedConn reads the bytes the handshake read ahead before reading the connection. Once they
