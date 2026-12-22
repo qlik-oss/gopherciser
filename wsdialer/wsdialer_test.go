@@ -1,0 +1,201 @@
+package wsdialer
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha1"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	neturl "net/url"
+	"testing"
+	"time"
+
+	gobwas "github.com/gobwas/ws"
+)
+
+// TestReadFrameSentWithHandshake makes sure a frame sent in the same TCP write as the handshake
+// response, as a proxy in front of the engine may deliver OnConnected, is not lost.
+func TestReadFrameSentWithHandshake(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+
+	firstFrame := []byte(`{"jsonrpc":"2.0","method":"OnConnected","params":{"qSessionState":"SESSION_CREATED"}}`)
+	secondFrame := []byte(`{"jsonrpc":"2.0","id":1,"result":{}}`)
+	served := make(chan error, 1)
+	next := make(chan struct{})
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			served <- err
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		request, err := http.ReadRequest(bufio.NewReader(conn))
+		if err != nil {
+			served <- err
+			return
+		}
+		var response bytes.Buffer
+		response.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n")
+		response.WriteString("Sec-WebSocket-Accept: " + acceptKey(request.Header.Get("Sec-WebSocket-Key")) + "\r\n\r\n")
+		if err := gobwas.WriteFrame(&response, gobwas.NewTextFrame(firstFrame)); err != nil {
+			served <- err
+			return
+		}
+		_, err = conn.Write(response.Bytes()) // handshake response and first frame in one write
+		served <- err
+		select {
+		case <-next: // second frame in its own write, after the handshake buffer is drained
+			_ = gobwas.WriteFrame(conn, gobwas.NewTextFrame(secondFrame))
+		case <-done:
+			return
+		}
+		<-done
+	}()
+
+	url, err := neturl.Parse("ws://" + listener.Addr().String() + "/app/test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialer, err := New(url, http.Header{}, nil, 5*time.Second, false, "test", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dialer.Dial(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dialer.Close() }()
+	if err := <-served; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := dialer.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	length, message, err := dialer.ReadMessage()
+	if err != nil {
+		t.Fatalf("first frame lost: %v", err)
+	}
+	if length != len(firstFrame) || !bytes.Equal(message, firstFrame) {
+		t.Errorf("unexpected first frame length<%d> message<%s>", length, message)
+	}
+
+	close(next)
+	length, message, err = dialer.ReadMessage()
+	if err != nil {
+		t.Fatalf("second frame lost: %v", err)
+	}
+	if length != len(secondFrame) || !bytes.Equal(message, secondFrame) {
+		t.Errorf("unexpected second frame length<%d> message<%s>", length, message)
+	}
+	if conn, ok := dialer.Conn.(*bufferedConn); !ok || conn.reader != nil {
+		t.Errorf("handshake buffer not released after it was drained: conn<%T>", dialer.Conn)
+	}
+}
+
+// TestHandshakeRefusalKeepsStatusRetryAfterAndBody makes sure a refused upgrade reports why, not only its status.
+func TestHandshakeRefusalKeepsStatusRetryAfterAndBody(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+
+	body := `{"error":{"code":503,"message":"no capacity for the session now: try again in 5 s","status":"UNAVAILABLE"}}`
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
+			return
+		}
+		_, _ = fmt.Fprintf(conn, "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+	}()
+
+	url, err := neturl.Parse("ws://" + listener.Addr().String() + "/app/test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialer, err := New(url, http.Header{}, nil, 5*time.Second, false, "test", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = dialer.Dial(t.Context())
+
+	var refusal *HandshakeStatusError
+	if !errors.As(err, &refusal) {
+		t.Fatalf("expected a HandshakeStatusError, got %v", err)
+	}
+	if refusal.Status != http.StatusServiceUnavailable || refusal.RetryAfter != "5" || refusal.Body != body {
+		t.Errorf("unexpected refusal status<%d> retry-after<%s> body<%s>", refusal.Status, refusal.RetryAfter, refusal.Body)
+	}
+	var status gobwas.StatusError
+	if !errors.As(err, &status) || int(status) != http.StatusServiceUnavailable {
+		t.Errorf("expected the gobwas.StatusError 503 to stay reachable, got %v", err)
+	}
+}
+
+// TestHandshakeRefusalWithoutLengthDoesNotStall makes sure a refusal whose body has no declared end
+// is reported at once when the server keeps the connection open, not after the dial timeout.
+func TestHandshakeRefusalWithoutLengthDoesNotStall(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
+			return
+		}
+		_, _ = fmt.Fprint(conn, "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\n\r\nbusy")
+		<-done // keep the connection open
+	}()
+
+	url, err := neturl.Parse("ws://" + listener.Addr().String() + "/app/test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialer, err := New(url, http.Header{}, nil, 5*time.Second, false, "test", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	err = dialer.Dial(ctx)
+	if ctx.Err() != nil {
+		t.Fatal("dial stalled until timeout reading the refusal's body")
+	}
+
+	var refusal *HandshakeStatusError
+	if !errors.As(err, &refusal) {
+		t.Fatalf("expected a HandshakeStatusError, got %v", err)
+	}
+	if refusal.Status != http.StatusServiceUnavailable || refusal.RetryAfter != "5" {
+		t.Errorf("unexpected refusal status<%d> retry-after<%s>", refusal.Status, refusal.RetryAfter)
+	}
+}
+
+// acceptKey is the Sec-WebSocket-Accept value RFC 6455 section 4.2.2 derives from the client's key.
+func acceptKey(key string) string {
+	digest := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	return base64.StdEncoding.EncodeToString(digest[:])
+}

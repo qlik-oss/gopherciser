@@ -70,11 +70,30 @@ type (
 		Type string
 		Err  error
 	}
+
+	// HandshakeStatusError is a websocket handshake the server answered with a status other than 101,
+	// with the response's Retry-After and the start of its body, which often says why.
+	HandshakeStatusError struct {
+		Status     int
+		RetryAfter string
+		Body       string
+	}
+
+	// bufferedConn reads the bytes the handshake read ahead before reading the connection. Once they
+	// are read the reader goes back to the pool and reads go to the connection directly. Not safe for
+	// concurrent reads, the websocket has a single reader.
+	bufferedConn struct {
+		net.Conn
+		reader *bufio.Reader
+	}
 )
 
 const (
 	// DefaultTimeout of websocker dialer
 	DefaultTimeout = 30 * time.Second
+
+	// maxRefusalBodySize bounds how much of a refused handshake's body is kept in its error.
+	maxRefusalBodySize = 4096
 )
 
 var (
@@ -172,13 +191,66 @@ func (dialer *WsDialer) Dial(ctx context.Context) error {
 		dialer.Timeout = time.Minute
 	}
 
+	var refusal *HandshakeStatusError
+	dialer.OnStatusError = func(status int, _ []byte, response io.Reader) {
+		refusal = readHandshakeRefusal(status, response)
+	}
+
 	var err error
 	var br *bufio.Reader
 	dialer.Conn, br, _ /*hs*/, err = dialer.Dialer.Dial(ctx, dialer.url.String())
+	if refusal != nil {
+		return errors.WithStack(refusal)
+	}
 	if br != nil {
-		gobwas.PutReader(br)
+		// br holds frames the server sent in the same read as its handshake response, e.g. the
+		// engine's OnConnected, and must be read before the connection itself.
+		dialer.Conn = &bufferedConn{Conn: dialer.Conn, reader: br}
 	}
 	return errors.WithStack(err)
+}
+
+func (refusal *HandshakeStatusError) Error() string {
+	message := gobwas.StatusError(refusal.Status).Error()
+	if refusal.RetryAfter != "" {
+		message += ", Retry-After: " + refusal.RetryAfter
+	}
+	if refusal.Body != "" {
+		message += ", body: " + refusal.Body
+	}
+	return message
+}
+
+// Unwrap lets errors.As find the gobwas.StatusError.
+func (refusal *HandshakeStatusError) Unwrap() error {
+	return gobwas.StatusError(refusal.Status)
+}
+
+func readHandshakeRefusal(status int, response io.Reader) *HandshakeStatusError {
+	refusal := &HandshakeStatusError{Status: status}
+	parsed, err := http.ReadResponse(bufio.NewReader(response), nil)
+	if err != nil {
+		return refusal
+	}
+	defer func() { _ = parsed.Body.Close() }()
+	refusal.RetryAfter = parsed.Header.Get("Retry-After")
+	if parsed.ContentLength < 0 && len(parsed.TransferEncoding) == 0 {
+		return refusal // body ends when the server closes the connection, reading it could stall until timeout
+	}
+	body, _ := io.ReadAll(io.LimitReader(parsed.Body, maxRefusalBodySize))
+	refusal.Body = strings.TrimSpace(string(body))
+	return refusal
+}
+
+func (conn *bufferedConn) Read(p []byte) (int, error) {
+	if conn.reader != nil {
+		if conn.reader.Buffered() > 0 {
+			return conn.reader.Read(p) // served from the buffer without reading the connection
+		}
+		gobwas.PutReader(conn.reader)
+		conn.reader = nil
+	}
+	return conn.Conn.Read(p)
 }
 
 // WriteMessage Write message to a frame on the websocket
