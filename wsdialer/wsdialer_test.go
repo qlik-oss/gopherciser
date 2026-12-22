@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	neturl "net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -191,6 +192,67 @@ func TestHandshakeRefusalWithoutLengthDoesNotStall(t *testing.T) {
 	}
 	if refusal.Status != http.StatusServiceUnavailable || refusal.RetryAfter != "5" {
 		t.Errorf("unexpected refusal status<%d> retry-after<%s>", refusal.Status, refusal.RetryAfter)
+	}
+}
+
+// TestReconnectStopsAfterSuccessfulDial makes sure the rest of the backoff list is not dialed once reconnected.
+func TestReconnectStopsAfterSuccessfulDial(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+
+	var upgrades atomic.Int32
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			count := upgrades.Add(1)
+			go func() {
+				defer func() { _ = conn.Close() }()
+				if _, err := gobwas.Upgrade(conn); err != nil || count == 1 {
+					return // drop the first connection
+				}
+				<-done
+			}()
+		}
+	}()
+
+	url, err := neturl.Parse("ws://" + listener.Addr().String() + "/app/test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialer, err := New(url, http.Header{}, nil, 5*time.Second, false, "test", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempts int
+	var reconnectErr error
+	dialer.Reconnect = ReConnectSettings{
+		AutoReconnect: true,
+		Backoff:       []float64{0, 0, 0, 0, 0},
+		OnReconnectDone: func(err error, a int, _ time.Duration) {
+			reconnectErr, attempts = err, a
+		},
+	}
+	if err := dialer.Dial(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dialer.Close() }()
+
+	if _, _, err := dialer.ReadMessage(); err != nil {
+		t.Fatalf("reconnect failed: %v", err)
+	}
+	if reconnectErr != nil || attempts != 1 {
+		t.Errorf("unexpected reconnect result err<%v> attempts<%d>", reconnectErr, attempts)
+	}
+	if count := upgrades.Load(); count != 2 {
+		t.Errorf("expected one dial and one redial, got %d upgrades", count)
 	}
 }
 

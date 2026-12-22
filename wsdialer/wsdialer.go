@@ -415,6 +415,9 @@ func (dialer *WsDialer) reconnect(ctx context.Context, isClosed func() bool) err
 			defer cancel()
 			err = dialer.Dial(dialCtx)
 		}()
+		if err == nil {
+			break
+		}
 	}
 	return err
 }
