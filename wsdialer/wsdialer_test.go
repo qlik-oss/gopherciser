@@ -3,6 +3,7 @@ package wsdialer
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"encoding/base64"
 	"errors"
@@ -142,6 +143,54 @@ func TestHandshakeRefusalKeepsStatusRetryAfterAndBody(t *testing.T) {
 	var status gobwas.StatusError
 	if !errors.As(err, &status) || int(status) != http.StatusServiceUnavailable {
 		t.Errorf("expected the gobwas.StatusError 503 to stay reachable, got %v", err)
+	}
+}
+
+// TestHandshakeRefusalWithoutLengthDoesNotStall makes sure a refusal whose body has no declared end
+// is reported at once when the server keeps the connection open, not after the dial timeout.
+func TestHandshakeRefusalWithoutLengthDoesNotStall(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
+			return
+		}
+		_, _ = fmt.Fprint(conn, "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\n\r\nbusy")
+		<-done // keep the connection open
+	}()
+
+	url, err := neturl.Parse("ws://" + listener.Addr().String() + "/app/test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialer, err := New(url, http.Header{}, nil, 5*time.Second, false, "test", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	err = dialer.Dial(ctx)
+	if ctx.Err() != nil {
+		t.Fatal("dial stalled until timeout reading the refusal's body")
+	}
+
+	var refusal *HandshakeStatusError
+	if !errors.As(err, &refusal) {
+		t.Fatalf("expected a HandshakeStatusError, got %v", err)
+	}
+	if refusal.Status != http.StatusServiceUnavailable || refusal.RetryAfter != "5" {
+		t.Errorf("unexpected refusal status<%d> retry-after<%s>", refusal.Status, refusal.RetryAfter)
 	}
 }
 

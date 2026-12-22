@@ -70,11 +70,30 @@ type (
 		Type string
 		Err  error
 	}
+
+	// HandshakeStatusError is a websocket handshake the server answered with a status other than 101,
+	// with the response's Retry-After and the start of its body, which often says why.
+	HandshakeStatusError struct {
+		Status     int
+		RetryAfter string
+		Body       string
+	}
+
+	// bufferedConn reads the bytes the handshake read ahead before reading the connection. Once they
+	// are read the reader goes back to the pool and reads go to the connection directly. Not safe for
+	// concurrent reads, the websocket has a single reader.
+	bufferedConn struct {
+		net.Conn
+		reader *bufio.Reader
+	}
 )
 
 const (
 	// DefaultTimeout of websocker dialer
 	DefaultTimeout = 30 * time.Second
+
+	// maxRefusalBodySize bounds how much of a refused handshake's body is kept in its error.
+	maxRefusalBodySize = 4096
 )
 
 var (
@@ -173,7 +192,7 @@ func (dialer *WsDialer) Dial(ctx context.Context) error {
 	}
 
 	var refusal *HandshakeStatusError
-	dialer.Dialer.OnStatusError = func(status int, _ []byte, response io.Reader) {
+	dialer.OnStatusError = func(status int, _ []byte, response io.Reader) {
 		refusal = readHandshakeRefusal(status, response)
 	}
 
@@ -189,17 +208,6 @@ func (dialer *WsDialer) Dial(ctx context.Context) error {
 		dialer.Conn = &bufferedConn{Conn: dialer.Conn, reader: br}
 	}
 	return errors.WithStack(err)
-}
-
-// maxRefusalBodySize bounds how much of a refused handshake's body is kept in its error.
-const maxRefusalBodySize = 4096
-
-// HandshakeStatusError is a websocket handshake the server answered with a status other than 101,
-// with the response's Retry-After and the start of its body, which often says why.
-type HandshakeStatusError struct {
-	Status     int
-	RetryAfter string
-	Body       string
 }
 
 func (refusal *HandshakeStatusError) Error() string {
@@ -226,17 +234,12 @@ func readHandshakeRefusal(status int, response io.Reader) *HandshakeStatusError 
 	}
 	defer func() { _ = parsed.Body.Close() }()
 	refusal.RetryAfter = parsed.Header.Get("Retry-After")
+	if parsed.ContentLength < 0 && len(parsed.TransferEncoding) == 0 {
+		return refusal // body ends when the server closes the connection, reading it could stall until timeout
+	}
 	body, _ := io.ReadAll(io.LimitReader(parsed.Body, maxRefusalBodySize))
 	refusal.Body = strings.TrimSpace(string(body))
 	return refusal
-}
-
-// bufferedConn reads the bytes the handshake read ahead before reading the connection. Once they
-// are read the reader goes back to the pool and reads go to the connection directly. Not safe for
-// concurrent reads, the websocket has a single reader.
-type bufferedConn struct {
-	net.Conn
-	reader *bufio.Reader
 }
 
 func (conn *bufferedConn) Read(p []byte) (int, error) {
