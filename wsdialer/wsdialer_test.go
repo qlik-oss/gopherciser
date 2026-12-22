@@ -196,7 +196,8 @@ func TestHandshakeRefusalWithoutLengthDoesNotStall(t *testing.T) {
 	}
 }
 
-// TestReconnectStopsAfterSuccessfulDial makes sure the rest of the backoff list is not dialed once reconnected.
+// TestReconnectStopsAfterSuccessfulDial makes sure the rest of the backoff list is not dialed once
+// reconnected, and that the replaced connection is closed.
 func TestReconnectStopsAfterSuccessfulDial(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -232,6 +233,16 @@ func TestReconnectStopsAfterSuccessfulDial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var dialed []*closeCountingConn
+	netDial := dialer.NetDial
+	dialer.NetDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := netDial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		dialed = append(dialed, &closeCountingConn{Conn: conn})
+		return dialed[len(dialed)-1], nil
+	}
 	var attempts int
 	var reconnectErr error
 	dialer.Reconnect = ReConnectSettings{
@@ -255,6 +266,28 @@ func TestReconnectStopsAfterSuccessfulDial(t *testing.T) {
 	if count := upgrades.Load(); count != 2 {
 		t.Errorf("expected one dial and one redial, got %d upgrades", count)
 	}
+
+	if len(dialed) != 2 || dialed[0].closes != 1 || dialed[1].closes != 0 {
+		t.Fatalf("expected only the replaced connection of two to be closed, got %d dialed, first closed %d times", len(dialed), dialed[0].closes)
+	}
+	if err := dialer.Close(); err != nil {
+		t.Error(err)
+	}
+	for i, conn := range dialed {
+		if conn.closes != 1 {
+			t.Errorf("connection %d closed %d times", i, conn.closes)
+		}
+	}
+}
+
+type closeCountingConn struct {
+	net.Conn
+	closes int
+}
+
+func (conn *closeCountingConn) Close() error {
+	conn.closes++
+	return conn.Conn.Close()
 }
 
 // acceptKey is the Sec-WebSocket-Accept value RFC 6455 section 4.2.2 derives from the client's key.

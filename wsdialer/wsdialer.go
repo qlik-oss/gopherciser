@@ -217,14 +217,20 @@ func (dialer *WsDialer) Dial(ctx context.Context) error {
 	return nil
 }
 
-// setConn installs conn, unless the dialer is closed.
+// setConn installs conn and closes the one it replaces, unless the dialer is closed.
 func (dialer *WsDialer) setConn(conn net.Conn) bool {
 	dialer.closeLock.Lock()
-	defer dialer.closeLock.Unlock()
 	if dialer.closed == nil {
+		dialer.closeLock.Unlock()
 		return false
 	}
+	old := dialer.Conn
 	dialer.Conn = conn
+	dialer.closeLock.Unlock()
+
+	if old != nil {
+		_ = old.Close() // writes to the network on TLS
+	}
 	return true
 }
 
