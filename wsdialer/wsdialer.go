@@ -60,8 +60,10 @@ type (
 		OnUnexpectedDisconnect func()
 		MaxFrameSize           int64
 
-		url       *neturl.URL
-		closed    chan struct{}
+		url    *neturl.URL
+		closed chan struct{}
+		// closeLock guards Conn, closed and Reconnect.AutoReconnect. It is never held across I/O, a
+		// blocked read or dial would block Close.
 		closeLock sync.Mutex
 	}
 
@@ -196,18 +198,56 @@ func (dialer *WsDialer) Dial(ctx context.Context) error {
 		refusal = readHandshakeRefusal(status, response)
 	}
 
-	var err error
-	var br *bufio.Reader
-	dialer.Conn, br, _ /*hs*/, err = dialer.Dialer.Dial(ctx, dialer.url.String())
+	conn, br, _ /*hs*/, err := dialer.Dialer.Dial(ctx, dialer.url.String())
 	if refusal != nil {
 		return errors.WithStack(refusal)
+	}
+	if err != nil {
+		return errors.WithStack(err)
 	}
 	if br != nil {
 		// br holds frames the server sent in the same read as its handshake response, e.g. the
 		// engine's OnConnected, and must be read before the connection itself.
-		dialer.Conn = &bufferedConn{Conn: dialer.Conn, reader: br}
+		conn = &bufferedConn{Conn: conn, reader: br}
 	}
-	return errors.WithStack(err)
+	if !dialer.setConn(conn) {
+		_ = conn.Close()
+		return errors.WithStack(DisconnectError{Type: dialer.Type, Err: net.ErrClosed})
+	}
+	return nil
+}
+
+// setConn installs conn, unless the dialer is closed.
+func (dialer *WsDialer) setConn(conn net.Conn) bool {
+	dialer.closeLock.Lock()
+	defer dialer.closeLock.Unlock()
+	if dialer.closed == nil {
+		return false
+	}
+	dialer.Conn = conn
+	return true
+}
+
+func (dialer *WsDialer) getConn() net.Conn {
+	dialer.closeLock.Lock()
+	defer dialer.closeLock.Unlock()
+	return dialer.Conn
+}
+
+func (dialer *WsDialer) autoReconnect() bool {
+	dialer.closeLock.Lock()
+	defer dialer.closeLock.Unlock()
+	return dialer.Reconnect.AutoReconnect
+}
+
+// Read from the current connection
+func (dialer *WsDialer) Read(p []byte) (int, error) {
+	return dialer.getConn().Read(p)
+}
+
+// Write to the current connection
+func (dialer *WsDialer) Write(p []byte) (int, error) {
+	return dialer.getConn().Write(p)
 }
 
 func (refusal *HandshakeStatusError) Error() string {
@@ -342,7 +382,7 @@ func (dialer *WsDialer) ReadMessage() (int, []byte, error) {
 		if dialer.OnUnexpectedDisconnect != nil {
 			dialer.OnUnexpectedDisconnect()
 		}
-		if !dialer.Reconnect.AutoReconnect {
+		if !dialer.autoReconnect() {
 			err = DisconnectError{Type: dialer.Type, Err: err}
 		} else {
 			var motherContext context.Context
@@ -428,22 +468,28 @@ func (dialer *WsDialer) Close() error {
 		return nil
 	}
 	dialer.closeLock.Lock()
-	defer dialer.closeLock.Unlock()
-	if dialer.closed != nil {
-		defer close(dialer.closed)
-		dialer.closed = nil
-	}
-
+	closed, conn := dialer.closed, dialer.Conn
+	dialer.closed = nil
 	dialer.Reconnect.AutoReconnect = false
-	if dialer.Conn == nil {
+	dialer.closeLock.Unlock()
+
+	if closed != nil {
+		defer close(closed)
+	}
+	if conn == nil {
 		return nil
 	}
-	return dialer.Conn.Close()
+	return conn.Close() // writes to the network on TLS
 }
 
 // Closed returns chan which will be closed when Close() is triggered
 func (dialer *WsDialer) Closed() <-chan struct{} {
-	if dialer == nil || dialer.closed == nil {
+	if dialer == nil {
+		return closedChan
+	}
+	dialer.closeLock.Lock()
+	defer dialer.closeLock.Unlock()
+	if dialer.closed == nil {
 		return closedChan
 	}
 	return dialer.closed
